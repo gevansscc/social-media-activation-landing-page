@@ -1,0 +1,31 @@
+# GradWall on the server Pi. Start / update:  sudo docker compose up -d --build   (in /opt/gradwall)
+# docker/setup-pi.sh does all of this for you.
+services:
+  gradwall:
+    build:
+      context: .
+      network: host          # the Pi's Docker has no bridge network (see docker/daemon.json)
+    image: gradwall:latest
+    container_name: gradwall
+    restart: unless-stopped
+    init: true
+
+    # Use the Pi's own network: nginx answers on 10.42.0.1 (staff) and 10.43.0.1:8080 (upload),
+    # and the backend reaches Instagram/Bluesky/Mastodon through the Pi's internet uplink.
+    network_mode: host
+
+    env_file: /etc/gradwall.env      # GRADWALL_ADMIN_PASSWORD, and GRADWALL_DOMAIN if not the default
+    volumes:
+      - ./data:/opt/gradwall/data    # database + approved photos, kept on the Pi
+      - /etc/localtime:/etc/localtime:ro
+
+    # Locked down: read-only files, no extra privileges, only the abilities nginx and the start-up need.
+    read_only: true
+    tmpfs: [/run, /tmp, /var/lib/nginx, /var/log/nginx]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID, CHOWN, KILL]
+    security_opt: [no-new-privileges:true]
+
+    logging:
+      driver: local
+      options: { max-size: 5m, max-file: "3" }

@@ -1,1 +1,349 @@
-# social-media-activation-landing-page
+# GradWall: hashtag wall for the Grad Show
+
+A live, moderated "living billboard" for the graphic design grad show. It runs on a Raspberry Pi with nginx and has three pages:
+
+| Page | Address | Who uses it |
+|---|---|---|
+| **The wall** | `http://<pi>/display/` | The projector (1920×1080) or the portrait slide screen (1080×1920) |
+| **Moderation** | `http://<pi>/admin/` | Staff. Password protected. Approve, reject or pin posts, and change settings |
+| **Phone upload** | `http://<pi>/submit/` | Guests who scan the QR code on the wall |
+
+**Nothing appears on the wall until a person approves it.**
+
+```
+ Instagram ┐
+ Bluesky   ├─► Python backend ──► Pending ──(moderator approves)──► Wall
+ Mastodon  │   (polls the hashtag,    ▲
+ QR upload ┘    saves photos)       admin page
+```
+
+- **No internet needed during the show** for the wall itself. Fonts, the QR library and every approved photo are stored on the Pi. If the venue internet drops, the wall keeps playing; only new social posts pause.
+- **No extra software** beyond `nginx` and the `python3` that ships with Raspberry Pi OS. No pip, no Node, no database server (it uses SQLite).
+
+---
+
+## 1. Try it on a laptop first (2 minutes)
+
+```bash
+cd gradwall
+```
+
+```bash
+python3 server/app.py --seed-demo
+```
+
+```bash
+python3 server/app.py --static
+```
+
+Open <http://localhost:8787/display/> and <http://localhost:8787/admin/>.
+`--seed-demo` adds 8 sample posts (6 approved, 2 pending). To start clean later, delete the `data/` folder.
+
+## 2. The show network
+
+The screens sit 50–100 ft apart, so everything talks over a private Wi-Fi network. **A Wi-Fi access point on a stand** broadcasts it, and the **server Pi** sits behind the access point as the router and gatekeeper: it hands out every address, answers `gradshow.internal`, shares the internet, and seals off the guest upload network. The access point only does the radio work, which is what it's good at.
+
+```
+                                   internet
+                                      │  USB-Ethernet adapter into a venue jack · phone on USB tethering · or venue Wi-Fi
+                              ┌───────┴────────┐
+                              │   SERVER PI     │  nginx + GradWall, polls Instagram/Bluesky/Mastodon
+                              │   10.42.0.1     │  router, DNS and firewall for both networks
+                              └───────┬────────┘
+                                      │  one Ethernet cable (built-in port), up to 300 ft
+                              ┌───────┴────────┐
+                              │  PoE injector   │  powers the access point over the same cable
+                              └───────┬────────┘
+                                 ┌────┴────┐
+                                 │   AP    │  on a stand, 8–10 ft up, central
+                                 └────┬────┘
+            )))  Wi-Fi 1 "GradShow-Wall" (staff)          )))  Wi-Fi 2 "GradShow-Share" (upload)
+   ┌──────────────┬──────────────┬──────────────┐        ┌────────────────────┐
+   │ Projector Pi │ Vertical Pi 1│ Vertical Pi 2│ Admin  │ Guests' phones      │
+   │ 1920×1080    │ 1080×1920    │ 1080×1920    │ laptop │ upload page only    │
+   └──────────────┴──────────────┴──────────────┘        └────────────────────┘
+```
+
+- People use **`http://gradshow.internal`**: the wall at `/display/`, moderation at `/admin/`. The server Pi's own DNS answers that name for everything on the show network; nothing outside the network can look it up. `http://10.42.0.1` always works as a fallback.
+- The screen Pis use the IP address (`10.42.0.1`) directly. Nobody reads their address bar, and skipping the name lookup removes one thing that could fail.
+- The admin laptop joins the staff Wi-Fi. It also gets internet through the server Pi, so "original ↗" links open, though it doesn't need internet to moderate.
+- **The two Wi-Fi names travel down one cable** as two separate networks (the upload one is tagged *VLAN 20*). The Pi keeps them apart, so the access point never decides who can reach what. Section 6 has the details.
+- **If the internet drops**, the wall keeps playing and moderation keeps working. Only new social posts wait, and they're picked up when the connection returns.
+
+**Two ways to broadcast the Wi-Fi.** Both use the same screens, addresses and admin page, so you can switch on the day.
+
+| | Access point (recommended) | The Pi's own Wi-Fi |
+|---|---|---|
+| Range | Covers a gallery from one stand, through a crowd | Fine at 50–100 ft in clear line of sight; crowds and partitions cut it down |
+| Phones on the upload Wi-Fi | Dozens | A handful, and needs a USB Wi-Fi adapter |
+| Extra gear | Access point, PoE injector, stand, cable (about $100–150) | Nothing, or a $25 USB adapter |
+| Set up with | `deploy/setup-ap-network.sh` | `deploy/setup-hotspot.sh` |
+| Good for | The show | Testing, small rooms, Plan B |
+
+### Hardware
+
+| Role | Recommended |
+|---|---|
+| Server Pi | Pi 5 or Pi 4 with 4 GB or more, official power supply. **A Pi 2B also works** with the access point setup and `install.sh` (not Docker): it has no built-in Wi-Fi, so it needs the access point, plus a USB-Ethernet adapter or a tethered phone for internet |
+| Access point | A business-style PoE ceiling/wall access point that can run **without a cloud controller**, for example a TP-Link Omada EAP (standalone mode) or a Grandstream GWN. Wi-Fi 6, dual band. See the checklist below |
+| PoE injector | Match the access point (802.3af or 802.3at). Many access points come with one |
+| Stand | A lighting or speaker stand with the access point zip-tied or clamped at the top, 8–10 ft up |
+| Cable | One Cat6 Ethernet cable from the Pi to the injector (and on to the stand), up to 300 ft. Tape it down across walkways |
+| Internet for the Pi | A USB-Ethernet adapter (about $15) if the venue has a network jack, a phone on USB tethering, or the venue Wi-Fi through the Pi's built-in Wi-Fi. The Pi's own Ethernet port goes to the access point |
+| Screen Pis | Any Pi 4 or 5 per screen (a Pi 400 or a mini PC with Chromium also works) |
+
+**The access point must have** (look for these words in its specs or settings):
+
+- **Multiple SSIDs** (at least 2 Wi-Fi names)
+- **VLAN per SSID** (also called "SSID VLAN" or "802.1Q tagging")
+- **Client isolation** (also "guest network isolation" or "AP isolation")
+- **Access point / bridge mode** with its own DHCP turned off
+
+Home mesh kits and travel routers usually can't do VLANs per Wi-Fi name, so they can't carry the sealed upload network. They're fine if you only use the staff network.
+
+**Placement:** central to the screens, above head height so the crowd doesn't block it, and away from metal partitions and big LED walls. One access point in the middle puts every screen within about 50 ft.
+
+## 3. Set up, step by step
+
+You need Raspberry Pi OS Bookworm or newer on every Pi (Desktop edition on the screen Pis). Copy this `gradwall` folder onto each Pi (USB stick or `git clone`).
+
+### A. Server Pi
+
+Connect it to the internet, then in the `gradwall` folder:
+
+```bash
+sudo ./install.sh
+```
+
+This installs nginx, copies the app to `/opt/gradwall`, asks you for the **moderator password**, and starts the `gradwall` service.
+
+**Prefer a thin install with Docker?** Flash *Raspberry Pi OS Lite (64-bit)* and follow **[docs/PI-DOCKER.md](docs/PI-DOCKER.md)** instead of `install.sh`. The whole app then runs in one locked-down container, and the rest of this guide stays the same.
+
+### A2. The access point
+
+1. Cable it up: the Pi's built-in Ethernet port → the injector's **Data / LAN** port; the injector's **PoE** port → the access point.
+2. On the server Pi, choose the two Wi-Fi names and the upload password, and run:
+
+   ```bash
+   sudo /opt/gradwall/deploy/setup-ap-network.sh --staff-ssid GradShow-Wall --guest-ssid GradShow-Share --guest-password 'share2026'
+   ```
+
+   It sets up both networks on the Ethernet port, gives the upload Wi-Fi name and password to the wall's QR code, reports whether the Pi has internet, and prints a **setup sheet** for the access point.
+3. Set up the access point in its own app or web page by following the sheet:
+   - **Access point / bridge mode**, its own **DHCP off** (the Pi hands out every address)
+   - Wi-Fi 1 **GradShow-Wall**: WPA2/WPA3, a long staff passphrase, no VLAN
+   - Wi-Fi 2 **GradShow-Share**: the upload password, **VLAN 20**, **client isolation on**
+   - Change its admin password, and turn off WPS and any cloud access you don't use
+4. **Check the seal** with a phone on GradShow-Share (the sheet repeats this). Its Wi-Fi details should show an address starting `10.43.0.`, and `http://gradshow.internal/admin/` should show the upload page, not a password prompt. If the address starts `10.42.0.`, the access point isn't tagging Wi-Fi 2 with VLAN 20, and guests would be on the staff network. Fix that before doors open.
+
+**Internet for the Pi**, since its Ethernet port now goes to the access point:
+
+- A **USB-Ethernet adapter** in a venue network jack: plug it in and it's used automatically.
+- A **phone on USB tethering**: also picked up automatically.
+- The **venue Wi-Fi** through the Pi's built-in Wi-Fi: add `--uplink-ssid "Venue WiFi" --uplink-password '...'`. Venue networks with a login web page (captive portal) won't work this way.
+
+Other options (`--help` lists them all): `--guest-open` for an upload Wi-Fi with no password, `--guest-vlan 30` if VLAN 20 is taken, `--guest-vlan 0` for no upload network, `--domain` for a different friendly name (see below), and `--remove` to undo it. Everything comes back by itself after a reboot.
+
+### A3. Without an access point: the Pi's own Wi-Fi
+
+For testing, small rooms, or as Plan B, the server Pi can broadcast the Wi-Fi itself (Ethernet then stays free for internet):
+
+```bash
+sudo /opt/gradwall/deploy/setup-hotspot.sh --ssid GradShow-Wall --password 'long-show-passphrase'
+```
+
+- `--guest-ssid GradShow-Share --guest-password 'share2026'`: add the sealed upload Wi-Fi. This needs a USB Wi-Fi adapter that supports access-point mode (MediaTek MT7612U or MT7610U chipsets work without extra drivers).
+- `--band a`: use 5 GHz instead of 2.4 GHz. Faster, but shorter range; 2.4 GHz is the default for distance.
+- `--channel 1|6|11`: run `nmcli dev wifi list` first and pick the channel with the fewest networks on it.
+- `--uplink-ssid "Venue WiFi" --uplink-password '...'`: get internet from the venue's Wi-Fi through a **second** USB Wi-Fi adapter.
+- `--ap-iface wlan1`: broadcast from a USB adapter with an antenna instead of the built-in Wi-Fi.
+- `--remove`: take the hotspot down.
+
+**Plan B on the day:** if the access point dies, run `sudo /opt/gradwall/deploy/setup-ap-network.sh --remove`, then `setup-hotspot.sh` with **the same staff Wi-Fi name and passphrase**. The screens rejoin by themselves.
+
+**The friendly name** (`--domain`, either script): keep the `.internal` ending. It's reserved for private networks (ICANN, 2024), so it can't clash with a real website. Avoid endings such as `.app` and `.dev`, which browsers only open over HTTPS (the scripts refuse them), and `.local`, which many Android phones ignore. A name under a domain the program already owns (e.g. `wall.yourschool.edu`) also works.
+
+### B. Each screen Pi
+
+In the `gradwall` folder on each screen Pi, run one of these with that screen's name. The password is the staff Wi-Fi passphrase (the one you set on the access point):
+
+```bash
+sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passphrase' --name "Projector"
+```
+
+```bash
+sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passphrase' --name "Vertical 1" --layout portrait
+```
+
+Then reboot it with `sudo reboot`. The script:
+
+- joins the show network and turns off Wi-Fi power saving, which causes dropouts
+- logs in to the desktop automatically and turns off screen blanking
+- opens the wall full screen at every boot, after waiting for the server
+- restarts the browser if it ever closes
+
+Each screen's settings are in `/etc/gradwall-display.env` if you need to change them later.
+
+**Rotate vertical screens in the OS first.** Mount the screen in portrait, then rotate the output (Screen Configuration › Orientation) so the desktop is 1080×1920. The wall then lays itself out for portrait. If a screen can't be rotated and you'll be rotating the picture another way, `--layout portrait` forces the portrait design.
+
+**Smart TVs or signage players** can also show the wall: join them to the show Wi-Fi and open `http://gradshow.internal/display/?name=Lobby%20TV` (add `&layout=portrait` if needed). If one can't find that name (some TVs ignore the network's DNS), use `http://10.42.0.1/display/...` instead.
+
+### C. Walk test (do this at the venue, with the crowd's path in mind)
+
+1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
+2. On the admin laptop, join the show Wi-Fi and open `http://gradshow.internal/admin/`. Type the `http://` the first time, or the browser may treat it as a search, then bookmark it. The **Screens** button at the top should say "3 screens live". Click it to see each screen, what it's showing right now, and its address.
+3. Unplug one screen's power. Within 20 seconds the Screens button turns red and names it. Plug it back in: it rejoins and reappears by itself.
+4. With a phone, join the upload Wi-Fi from the wall's QR code and send a photo from the far corners of the room. It should land in Pending.
+
+### D. Settings for the show
+
+In the admin page, **Settings**: set the hashtag, title, tagline and accent colour, and turn on the social sources (section 6).
+
+### Useful commands on the server Pi
+
+```bash
+sudo systemctl status gradwall
+```
+
+```bash
+sudo journalctl -u gradwall -f
+```
+
+```bash
+nmcli con show --active
+```
+
+To change the moderator password, edit `/etc/gradwall.env`, then run `sudo systemctl restart gradwall`.
+
+## 4. The screens
+
+The wall picks its layout from the screen shape. To force one, add `?layout=portrait` or `?layout=landscape` to the address; `?name=...` sets the name shown under Screens, and `?cursor=1` keeps the mouse pointer visible for testing. Each wall keeps a copy of the latest posts, so it shows content immediately after a reboot. It uses the server's clock for "5 min ago", so screen Pis without internet still show the right times.
+
+### What the wall does
+
+- Shows one post large at a time (default 9 seconds; change "Seconds per post"), with an accent-colour wipe between posts.
+- Photos are never cropped: tall and wide artwork fits completely, on a blurred version of itself.
+- Text-only posts become full-bleed typographic posters, sized to fit.
+- **New approved posts jump the queue** and carry a "Just posted" badge.
+- **Pinned** posts come round about every fourth slide.
+- If you un-approve the post on screen, it comes down within about 5 seconds.
+- "Up next" thumbnails, a running count, and a ticker of recent captions along the bottom.
+- With no approved posts, the wall shows a "Your post could be here" invitation.
+
+## 5. Moderating during the show
+
+Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password; any user name works.
+
+- **Pending** is the queue, oldest first. It refreshes by itself, and the tab title shows the count, e.g. "(3) Moderation".
+- **Flagged** holds pending posts that contain a flag word, were marked sensitive by the author, or carry a Bluesky content label.
+- **Keyboard**: `J`/`K` to move, `A` approve, `R` reject, `U` back to pending, `P` pin, `Space` view large, `X` select. Press `?` for the full list.
+- Every action has an **Undo** in the pop-up at the bottom.
+- **Select all** plus "Approve selected" or "Reject selected" for bulk actions.
+- **Block this author** rejects everything they've posted and anything they post later.
+- **Screens** (top right) turns red if a wall stops checking in, and shows what every screen is displaying right now.
+- **Wall is live** (top right) is the panic button. One click hides every post and the wall shows only the title card. Click again to resume.
+
+## 6. Where posts come from
+
+Turn sources on in **Settings › Where posts come from**. A short status line under each one shows whether its last check worked. A yellow banner appears in the admin page if a source is failing.
+
+### Photo uploads on site: the sealed-off upload Wi-Fi
+
+The show runs **two** Wi-Fi networks, both controlled by the server Pi:
+
+| Network | Who | Can reach |
+|---|---|---|
+| **GradShow-Wall** (staff) | Screens, admin laptop | Everything, plus internet through the Pi |
+| **GradShow-Share** (upload) | Guests' phones | **Only the upload page.** Not the screens, not the admin page, not the internet, not each other's phones |
+
+Everyone else takes part from anywhere with the hashtag.
+
+**How it works for a guest:** they scan the QR code on the wall, and their phone offers to join GradShow-Share. On joining, the phone sees there's no internet and pops up the upload page by itself (the same way hotel Wi-Fi shows a sign-in page). They add a photo and send it, and it waits in Pending for a moderator. They can also go to `http://gradshow.internal` while joined.
+
+**Set it up:** with an access point, it's Wi-Fi 2 on the access point (section 3, A2). With the Pi's own Wi-Fi, add `--guest-ssid` and `--guest-password` to the hotspot script and plug in a USB Wi-Fi adapter (section 3, A3). Either way the script fills in the upload Wi-Fi name and password in Settings, so the wall's QR code joins it straight away. Use `--guest-open` instead of `--guest-password` for a network with no password.
+
+**Internal uploads only** (for example, only students and staff can upload): keep the password private, and turn off **Show the QR code on the wall** in Settings. The wall then promotes only the hashtag.
+
+**What seals it off**
+
+1. **Firewall** (`/etc/gradwall/guest-firewall.nft`): guests can only get an address, look up names, and load the upload site. Nothing is forwarded to the staff network or the internet, and SSH and every other service on the Pi are blocked.
+2. **Separate web site** (port 8080): guests are sent there automatically. It serves only the upload page and the upload API. `/admin`, `/display`, `/media` and the post feed don't exist on it.
+3. **No internet DNS**: every name a guest looks up answers with the Pi, which is what makes the upload page pop up.
+4. **Client isolation**: phones on the upload Wi-Fi can't see each other (a setting on the access point; the hotspot script turns it on for you).
+5. **Separate network on the cable** (access point setup): the upload Wi-Fi reaches the Pi on its own VLAN, so a guest's phone never shares a network with the screens. Check this at the venue (section 3, A2, step 4).
+6. **Rate limits**: each phone can send at most 6 uploads per 10 minutes, and nothing appears on the wall until a moderator approves it.
+
+**Test with real phones before the show.** Try at least one recent iPhone and one Android. The pop-up sign-in window on some phones won't open the photo picker. If that happens, the page tells guests what to do: choose "Use without internet" (iPhone) or "Keep Wi-Fi connection" (Android), then open `gradshow.internal` in the browser.
+
+**Radio tip:** an access point handles dozens of phones easily. The Pi's built-in Wi-Fi handles only a handful of devices in hotspot mode, so with the hotspot setup the upload Wi-Fi goes on the USB adapter (the default, `--guest-iface wlan1`).
+
+### Bluesky, Mastodon and Instagram
+
+**GradWall is read-only.** It reads public posts with the hashtag through each app's official search, and never posts, likes, comments or follows anywhere.
+
+**Step-by-step instructions for every app, including choosing the hashtag, are in [docs/SOCIAL-SETUP.md](docs/SOCIAL-SETUP.md).** Short versions also appear in Settings under each source ("How to set up …").
+
+| App | Needs | Lead time |
+|---|---|---|
+| Bluesky | Nothing to start; optionally a separate reader account | 0–10 minutes |
+| Mastodon | Nothing. List the servers to search | 5 minutes |
+| Instagram | Business/Creator account + Facebook Page + a Meta app **approved by Meta** | **Start 4–6 weeks ahead** |
+
+Instagram is the hard one. Meta must approve the app for *Instagram Public Content Access*. Search is limited to 30 different hashtags per week, and Instagram doesn't say who posted, so those posts show "On Instagram". If approval doesn't arrive in time, the upload Wi-Fi and the other apps still work.
+
+## 7. Making it yours (design notes)
+
+- **Accent colour**: set it in Settings. Text on the accent switches between black and white automatically for contrast.
+- **Type**: Archivo (variable width + weight, used ultra-condensed for the hashtag) and IBM Plex Mono for metadata. Both are open-licence fonts bundled in `web/assets/fonts/`. To use the show's own typeface, drop `.woff2` files there and change the `@font-face` rules in `web/assets/base.css`.
+- **Layout**: `web/display/display.css`. The wall is built on fixed 1920×1080 and 1080×1920 artboards (`.stage.landscape` and `.stage.portrait`) that scale to whatever screen they're on, so you can design in exact pixels.
+- After editing files on the Pi, copy them to `/opt/gradwall/web/` (or re-run `sudo ./install.sh`) and reload the wall.
+
+## 8. Safety and privacy
+
+- The moderation page and every moderation API call require the password. The wall and upload page are public on the local network only.
+- Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4 and WebM are kept.
+- Guest text is always shown as plain text, never as HTML.
+- The Pi keeps only what guests type in, and the post text, name and photo from the social networks.
+
+**After the show**: back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos). To wipe and start fresh:
+
+```bash
+sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p /opt/gradwall/data/media && sudo chown -R gradwall:gradwall /opt/gradwall/data && sudo systemctl start gradwall
+```
+
+## 9. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Guests' phones don't pop up the upload page | Make sure they joined the upload Wi-Fi, then have them open `http://gradshow.internal`. On the Pi: `systemctl status gradwall-guest-dns gradwall-guest-firewall`. |
+| Screens or laptop get no address from the access point's Wi-Fi | The access point is in router mode or its DHCP is on. Switch it to access point / bridge mode with DHCP off. Check the cable goes into the Pi's built-in port. |
+| A phone on the upload Wi-Fi gets a `10.42.0.x` address, or can open `/admin/` | Wi-Fi 2 isn't tagged with VLAN 20 on the access point. Fix it before guests arrive. |
+| Server Pi has no internet after switching to the access point | Its Ethernet port now goes to the access point. Use a USB-Ethernet adapter, USB tethering, or `--uplink-ssid` (section 3, A2). |
+| No QR code on the wall | Set **QR / upload link** in Settings, and make sure **Show the QR code** and **Upload page** are on. |
+| Phone can't open the upload page | The phone isn't on the show Wi-Fi (it may have fallen back to mobile data or the venue Wi-Fi). Have it join the upload Wi-Fi from the wall's QR code. |
+| A source shows ✕ in Settings | Read the message. "HTTP 401" means a wrong password or token; "Host not found" means the Pi has no internet. |
+| Wall stuck on an old version | Reload it (kiosk: `Ctrl`+`R`). It also reloads itself every 6 hours. |
+| A screen shows offline under Screens | Check its power and signal (`nmcli -f IN-USE,SSID,SIGNAL dev wifi` on that Pi). It rejoins by itself once it's back in range. |
+| Sources fail with "Host not found" | The server Pi has lost its internet uplink. Check the Ethernet or tethered phone. The wall keeps running meanwhile. |
+| `502 Bad Gateway` | The backend stopped. Run `sudo journalctl -u gradwall -n 50` and `sudo systemctl restart gradwall`. |
+
+## Files
+
+```
+server/app.py              backend: API, hashtag polling, SQLite, password check (standard library only)
+web/display/               the wall (HTML/CSS/JS)
+web/admin/                 moderation page
+web/submit/                phone upload page
+web/assets/                shared CSS, helpers, fonts, QR generator (qrcode-generator, MIT)
+deploy/nginx-gradwall.conf nginx site
+deploy/gradwall.service    systemd service
+deploy/kiosk.sh            full-screen Chromium launcher (restarts the browser if it closes)
+deploy/setup-ap-network.sh server Pi: both networks through a Wi-Fi access point (recommended)
+deploy/setup-hotspot.sh    server Pi: show Wi-Fi from the Pi itself (small setups, Plan B)
+deploy/setup-display.sh    screen Pi: join the show network, open the wall at boot
+deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx site, services, enable-guest.sh
+install.sh                 one-step Pi installer (no Docker)
+Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
+docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh
+tests/test_sources.py      parser tests (python3 tests/test_sources.py)
+```

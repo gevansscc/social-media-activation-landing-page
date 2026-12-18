@@ -1,0 +1,13 @@
+[Unit]
+Description=GradWall guest upload Wi-Fi firewall
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/gradwall/guest-firewall.nft
+ExecStop=/usr/sbin/nft delete table inet gradwall_guest
+
+[Install]
+WantedBy=multi-user.target

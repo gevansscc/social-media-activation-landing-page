@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Moderation · GradWall</title>
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="tagname" id="brandTag">#</span>
+    <span class="sub">Moderation</span>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Filter posts">
+    <button data-status="pending" class="on">Pending <span class="n" data-count="pending">0</span></button>
+    <button data-status="flagged">Flagged <span class="n warn" data-count="flagged">0</span></button>
+    <button data-status="approved">On the wall <span class="n" data-count="approved">0</span></button>
+    <button data-status="pinned">Pinned <span class="n" data-count="pinned">0</span></button>
+    <button data-status="rejected">Rejected <span class="n" data-count="rejected">0</span></button>
+    <button data-status="all">All <span class="n" data-count="all">0</span></button>
+  </nav>
+  <div class="actions">
+    <button class="ghost screens-btn" id="screensBtn" title="Every wall display that has checked in">
+      <i></i><span>Screens</span>
+    </button>
+    <button class="wall-state" id="pauseBtn" title="Hide every post from the wall at once">
+      <i></i><span>Wall is live</span>
+    </button>
+    <button class="ghost" id="fetchBtn" title="Check the social networks now">Fetch now</button>
+    <a class="ghost" href="/display/" target="_blank" rel="noopener">Open wall ↗</a>
+    <button class="ghost" id="settingsBtn">Settings</button>
+  </div>
+</header>
+
+<div class="toolbar">
+  <label class="check-all"><input type="checkbox" id="checkAll"> <span id="selCount">Select all</span></label>
+  <div class="bulk" id="bulk" hidden>
+    <button class="ok" data-bulk="approved">Approve selected</button>
+    <button class="no" data-bulk="rejected">Reject selected</button>
+    <button class="ghost" data-bulk="pending">Back to pending</button>
+  </div>
+  <div class="spacer"></div>
+  <select id="sourceFilter" aria-label="Source">
+    <option value="">All sources</option>
+    <option value="submit">Shared at the show</option>
+    <option value="instagram">Instagram</option>
+    <option value="bluesky">Bluesky</option>
+    <option value="mastodon">Mastodon</option>
+  </select>
+  <input type="search" id="search" placeholder="Search text or author" aria-label="Search">
+  <button class="ghost keys-btn" id="keysBtn" title="Keyboard shortcuts">⌨ Keys</button>
+</div>
+
+<div class="banner" id="sourceBanner" hidden></div>
+
+<main class="grid" id="grid" aria-live="polite"></main>
+<p class="empty" id="empty" hidden></p>
+
+<div class="toast" id="toast" role="status"></div>
+
+<dialog id="lightbox" class="lightbox">
+  <button class="close" data-close aria-label="Close">×</button>
+  <div class="lb-media" id="lbMedia"></div>
+  <div class="lb-body" id="lbBody"></div>
+</dialog>
+
+<dialog id="screens" class="screens">
+  <button class="close" data-close aria-label="Close">×</button>
+  <h2>Screens</h2>
+  <p class="hint">Each wall checks in every 5 seconds. A screen goes red after 20 seconds without a check-in:
+    usually Wi-Fi range, power, or the browser closed. Name a screen by adding <code>?name=Projector</code> to its address.</p>
+  <table>
+    <thead><tr><th>Screen</th><th>Status</th><th>Showing now</th><th>Layout</th><th>Address</th></tr></thead>
+    <tbody id="screensBody"></tbody>
+  </table>
+  <div class="screens-foot"><button type="button" class="ghost" id="forgetScreens">Clear list</button></div>
+</dialog>
+
+<dialog id="keys" class="keys">
+  <button class="close" data-close aria-label="Close">×</button>
+  <h2>Keyboard</h2>
+  <dl>
+    <dt><kbd>J</kbd> <kbd>↓</kbd> / <kbd>K</kbd> <kbd>↑</kbd></dt><dd>Next / previous post</dd>
+    <dt><kbd>A</kbd></dt><dd>Approve (put on the wall)</dd>
+    <dt><kbd>R</kbd></dt><dd>Reject</dd>
+    <dt><kbd>U</kbd></dt><dd>Back to pending</dd>
+    <dt><kbd>P</kbd></dt><dd>Pin / unpin (pinned posts come round more often)</dd>
+    <dt><kbd>X</kbd></dt><dd>Select for bulk action</dd>
+    <dt><kbd>Space</kbd></dt><dd>View large</dd>
+    <dt><kbd>O</kbd></dt><dd>Open the original post</dd>
+    <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Switch tab</dd>
+  </dl>
+</dialog>
+
+<aside class="drawer" id="drawer" aria-label="Settings" hidden>
+  <form id="settingsForm" autocomplete="off">
+    <div class="drawer-head">
+      <h2>Settings</h2>
+      <button type="button" class="close" id="closeDrawer" aria-label="Close">×</button>
+    </div>
+
+    <section>
+      <h3>The wall</h3>
+      <label>Hashtag <span class="hint">without the #</span>
+        <div class="prefix"><span>#</span><input name="hashtag" required pattern="[A-Za-z0-9_]+"></div></label>
+      <label>Title <input name="title"></label>
+      <label>Tagline <input name="tagline"></label>
+      <div class="row2">
+        <label>Accent colour
+          <div class="color"><input type="color" id="accentPick"><input name="accent" pattern="#[0-9a-fA-F]{6}"></div></label>
+        <label>Seconds per post <input name="rotate_seconds" type="number" min="3" max="120"></label>
+      </div>
+      <label class="switch"><input type="checkbox" name="show_qr"> Show the QR code on the wall</label>
+      <div class="row2">
+        <label>Upload Wi-Fi name <input name="guest_wifi_ssid" maxlength="32" placeholder="GradShow-Share"></label>
+        <label>Upload Wi-Fi password <input name="guest_wifi_password" maxlength="63" placeholder="blank = open network"></label>
+      </div>
+      <p class="hint">With an upload Wi-Fi name set, the QR code joins guests to that sealed-off network and the upload
+        page opens by itself. setup-hotspot.sh fills these in. Keep the QR off to let only people you give the password to upload.</p>
+      <label>Upload link <span class="hint">used only when no upload Wi-Fi is set</span>
+        <input name="submit_url" placeholder="http://gradshow.internal/submit/"></label>
+      <label>Message while the wall is hidden <input name="pause_message" placeholder="Back in a moment"></label>
+    </section>
+
+    <section>
+      <h3>Where posts come from</h3>
+      <p class="hint">Hashtag searches run every
+        <input name="poll_seconds" type="number" min="15" max="3600" class="inline-num"> seconds.
+        Every post waits in Pending until someone approves it. GradWall only <b>reads</b> public hashtag posts: it never
+        posts, likes, comments or follows on any app.</p>
+
+      <fieldset>
+        <legend><label class="switch"><input type="checkbox" name="sources.submit.enabled"> Upload page (QR code)</label></legend>
+        <p class="hint">Guests on the show Wi-Fi upload a photo from their phone. <a href="/submit/" target="_blank">Open it ↗</a></p>
+      </fieldset>
+
+      <fieldset>
+        <legend><label class="switch"><input type="checkbox" name="sources.instagram.enabled"> Instagram</label></legend>
+        <p class="status" data-status-for="instagram"></p>
+        <label>Instagram user ID <span class="hint">the program's Business or Creator account</span><input name="sources.instagram.user_id"></label>
+        <label>Access token <input name="sources.instagram.access_token" type="password" data-secret></label>
+        <label>Graph API version <input name="sources.instagram.graph_version"></label>
+        <details class="howto"><summary>How to set up Instagram</summary><ol>
+          <li>Make the program's Instagram a Business or Creator account and link it to a Facebook Page.</li>
+          <li>Create a Business app at developers.facebook.com and get Meta's approval (App Review) for
+            <b>Instagram Public Content Access</b> and <b>instagram_basic</b>. Allow 4–6 weeks.</li>
+          <li>In the Graph API Explorer, run <code>me/accounts?fields=instagram_business_account</code> for the user ID,
+            and extend the token in the Access Token Debugger (lasts about 60 days).</li>
+          <li>Paste both here. 30 different hashtags per week, and posts show as "On Instagram" without a name.</li>
+        </ol><p class="hint">Full steps: docs/SOCIAL-SETUP.md in the GradWall folder.</p></details>
+      </fieldset>
+
+      <fieldset>
+        <legend><label class="switch"><input type="checkbox" name="sources.bluesky.enabled"> Bluesky</label></legend>
+        <p class="status" data-status-for="bluesky"></p>
+        <p class="hint">Optional: leave both blank to search without any account.</p>
+        <label>Handle <input name="sources.bluesky.handle" placeholder="blank = no account"></label>
+        <label>App password <input name="sources.bluesky.app_password" type="password" data-secret>
+          </label>
+        <details class="howto"><summary>How to set up Bluesky</summary><ol>
+          <li>First try with no account: leave Handle and App password blank, and save. The line above shows ✓ within a minute.</li>
+          <li>If it shows ✕, create a separate "reader" Bluesky account (not the program's real one), then
+            <b>Settings › Privacy and security › App passwords › Add App Password</b>, leaving direct messages off.</li>
+          <li>Paste the reader account's handle and app password here. GradWall only uses them to search.</li>
+        </ol></details>
+      </fieldset>
+
+      <fieldset>
+        <legend><label class="switch"><input type="checkbox" name="sources.mastodon.enabled"> Mastodon</label></legend>
+        <p class="status" data-status-for="mastodon"></p>
+        <label>Servers to search <span class="hint">comma separated</span>
+          <input name="sources.mastodon.instances" placeholder="mastodon.social, mastodon.art"></label>
+        <details class="howto"><summary>How to set up Mastodon</summary><ol>
+          <li>No account needed. List servers where your community posts, e.g. <code>mastodon.social, mastodon.art</code>.</li>
+          <li>Check a server first: open <code>https://mastodon.social/tags/yourtag</code> in a browser. If you can see posts
+            without logging in, it will work.</li>
+          <li>If the status says a server needs a login, remove it. The others keep working.</li>
+        </ol></details>
+      </fieldset>
+    </section>
+
+    <section>
+      <h3>Safety</h3>
+      <label>Flag words <span class="hint">comma or one per line. Posts that contain them are flagged in Pending.</span>
+        <textarea name="blocked_words" rows="4"></textarea></label>
+      <div>
+        <p class="label-like">Blocked authors <span class="hint">their posts go straight to Rejected</span></p>
+        <ul class="blocked" id="blockedList"></ul>
+      </div>
+    </section>
+
+    <div class="drawer-foot">
+      <span class="save-msg" id="saveMsg"></span>
+      <button type="submit" class="ok">Save settings</button>
+    </div>
+  </form>
+</aside>
+
+<script src="/assets/common.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

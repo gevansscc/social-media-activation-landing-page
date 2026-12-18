@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grad Show Wall</title>
+<link rel="preload" href="/assets/fonts/archivo-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="display.css">
+</head>
+<body>
+<!--
+  The wall. Fixed-size stage (1920x1080 or 1080x1920) scaled to fit the screen.
+  URL options:  ?layout=landscape | ?layout=portrait   force an orientation
+                ?cursor=1                              keep the mouse pointer visible
+-->
+<div id="stage" class="stage landscape">
+  <header class="head">
+    <div class="eyebrow"><span class="live"><i></i>Live</span><span id="title"></span></div>
+    <h1 class="tag" id="tag"><span class="hash">#</span><span id="tagText"></span></h1>
+    <p class="tagline" id="tagline"></p>
+  </header>
+
+  <section class="hero" id="hero" aria-live="polite"></section>
+
+  <aside class="foot">
+    <div class="how" id="how">
+      <div class="qr" id="qr"></div>
+      <div class="how-text">
+        <p class="how-1" id="how1">Scan to put your photo on this wall</p>
+        <p class="how-2" id="how2"></p>
+      </div>
+    </div>
+    <div class="next">
+      <div class="label"><span>Up next</span><span id="count"></span></div>
+      <div class="thumbs" id="thumbs"></div>
+    </div>
+  </aside>
+
+  <footer class="ticker"><div class="ticker-track" id="ticker"></div></footer>
+
+  <div class="wipe" id="wipe"></div>
+
+  <div class="paused" id="paused" hidden>
+    <p class="eyebrow" id="pTitle"></p>
+    <p class="p-tag" id="pTag"></p>
+    <p class="p-msg" id="pMsg"></p>
+  </div>
+</div>
+<script src="/assets/qrcode.js"></script>
+<script src="/assets/common.js"></script>
+<script src="display.js"></script>
+</body>
+</html>

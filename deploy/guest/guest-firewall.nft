@@ -1,0 +1,24 @@
+#!/usr/sbin/nft -f
+# Seals off the guest upload Wi-Fi (__IFACE__, 10.43.0.0/24). Loaded at boot by gradwall-guest-firewall.service.
+# Guests may: get an address (DHCP), look up names (all answer 10.43.0.1), and open the upload site.
+# Guests may not: reach the staff network or screens, reach the internet, SSH or anything else on the Pi.
+table inet gradwall_guest
+delete table inet gradwall_guest
+table inet gradwall_guest {
+    chain prerouting {
+        type nat hook prerouting priority dstnat - 10; policy accept;
+        iifname "__IFACE__" tcp dport 80 redirect to :8080
+    }
+    chain input {
+        type filter hook input priority filter - 10; policy accept;
+        iifname "__IFACE__" udp dport { 53, 67 } accept
+        iifname "__IFACE__" tcp dport { 53, 8080 } accept
+        iifname "__IFACE__" tcp dport 443 reject with tcp reset    # HTTPS: fail fast instead of hanging
+        iifname "__IFACE__" drop
+    }
+    chain forward {
+        type filter hook forward priority filter - 10; policy accept;
+        iifname "__IFACE__" drop
+        oifname "__IFACE__" drop
+    }
+}

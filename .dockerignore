@@ -1,0 +1,7 @@
+# Only server/, web/, deploy/ and docker/ go into the image.
+data/
+docs/
+tests/
+**/__pycache__/
+**/*.pyc
+.git/

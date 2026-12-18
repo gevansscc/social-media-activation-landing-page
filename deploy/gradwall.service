@@ -1,0 +1,22 @@
+[Unit]
+Description=GradWall hashtag wall backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gradwall
+Group=gradwall
+WorkingDirectory=/opt/gradwall
+EnvironmentFile=/etc/gradwall.env
+ExecStart=/usr/bin/python3 /opt/gradwall/server/app.py
+Restart=always
+RestartSec=3
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/gradwall/data
+
+[Install]
+WantedBy=multi-user.target

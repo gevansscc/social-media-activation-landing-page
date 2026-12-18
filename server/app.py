@@ -1,0 +1,1005 @@
+#!/usr/bin/env python3
+"""
+GradWall: hashtag social wall + moderation backend.
+
+Standard library only (Python 3.9+), so it runs on a stock Raspberry Pi OS
+without pip installs.
+
+  python3 server/app.py                 # API only on 127.0.0.1:8787 (behind nginx)
+  python3 server/app.py --static        # also serve web/ and media (no nginx needed)
+  python3 server/app.py --seed-demo     # add demo posts, then exit
+
+Environment:
+  GRADWALL_ADMIN_PASSWORD   password for /admin and /api/admin (user name: anything)
+  GRADWALL_DATA             data folder (default: <project>/data)
+  GRADWALL_HOST / GRADWALL_PORT
+"""
+import argparse
+import base64
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT / "web"
+DATA_DIR = Path(os.environ.get("GRADWALL_DATA", ROOT / "data"))
+MEDIA_DIR = DATA_DIR / "media"
+DB_PATH = DATA_DIR / "gradwall.db"
+ADMIN_PASSWORD = os.environ.get("GRADWALL_ADMIN_PASSWORD", "")
+USER_AGENT = "GradWall/1.0 (+local grad show social wall)"
+MAX_MEDIA_BYTES = 40 * 1024 * 1024
+MAX_BODY_BYTES = 16 * 1024 * 1024
+
+DEFAULT_SETTINGS = {
+    "title": "Graphic Design Grad Show 2026",
+    "hashtag": "gradshow2026",
+    "tagline": "Share the show",
+    "accent": "#ff5a1f",
+    "rotate_seconds": 9,
+    "paused": False,
+    "pause_message": "",
+    "show_qr": True,
+    "submit_url": "",          # blank = http://<host the wall was loaded from>/submit/
+    "guest_wifi_ssid": "",     # set = the wall's QR code joins this upload-only Wi-Fi instead of opening a link
+    "guest_wifi_password": "", # shown to guests inside the QR code, so it is not treated as a secret
+    "poll_seconds": 60,
+    "blocked_words": "",
+    "sources": {
+        "submit": {"enabled": True},
+        "mastodon": {"enabled": False, "instances": "mastodon.social"},
+        "bluesky": {"enabled": False, "handle": "", "app_password": ""},
+        "instagram": {"enabled": False, "user_id": "", "access_token": "", "graph_version": "v23.0"},
+    },
+}
+SECRET_FIELDS = {("bluesky", "app_password"), ("instagram", "access_token")}
+
+# ---------------------------------------------------------------- utilities
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def norm_iso(value):
+    """Parse many ISO-ish timestamps into UTC 'YYYY-MM-DDTHH:MM:SSZ'."""
+    if not value:
+        return now_iso()
+    try:
+        v = value.replace("Z", "+00:00")
+        v = re.sub(r"\.(\d{6})\d+", r".\1", v)          # trim >6 fractional digits
+        v = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", v)    # +0000 -> +00:00
+        dt = datetime.fromisoformat(v)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return now_iso()
+
+
+def clean_tag(tag):
+    return re.sub(r"[^\w]", "", (tag or "").lstrip("#"), flags=re.UNICODE)
+
+
+def strip_html(s):
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s or "")
+    s = re.sub(r"(?i)</p>\s*<p[^>]*>", "\n\n", s)
+    s = re.sub(r"<[^>]+>", "", s)
+    return html.unescape(s).strip()
+
+
+def deep_merge(base, extra):
+    out = json.loads(json.dumps(base))
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def http_request(url, data=None, headers=None, method=None, timeout=20, max_bytes=4 * 1024 * 1024):
+    h = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    h.update(headers or {})
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode()
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=h, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError("response too large")
+        return raw, resp.headers
+
+
+def http_json(url, **kw):
+    try:
+        raw, _ = http_request(url, **kw)
+    except urllib.error.HTTPError as e:
+        detail = e.read(500).decode("utf-8", "replace")
+        raise RuntimeError(f"HTTP {e.code} from {urllib.parse.urlsplit(url).netloc}: {detail}") from None
+    return json.loads(raw.decode("utf-8"))
+
+
+def sniff_media(head):
+    """Return (extension, kind) for allowed media types, judged by content, not by name."""
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpg", "image"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png", "image"
+    if head[:4] == b"GIF8":
+        return "gif", "image"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp", "image"
+    if head[4:8] == b"ftyp":
+        return "mp4", "video"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm", "video"
+    return None, None
+
+
+def save_media(data, key):
+    ext, kind = sniff_media(data[:16])
+    if not ext:
+        return None, None
+    name = hashlib.sha1(key.encode()).hexdigest()[:24] + "." + ext
+    tmp = MEDIA_DIR / (name + ".part")
+    tmp.write_bytes(data)
+    tmp.replace(MEDIA_DIR / name)
+    return name, kind
+
+
+def download_media(url, key):
+    try:
+        raw, _ = http_request(url, headers={"Accept": "*/*"}, timeout=40, max_bytes=MAX_MEDIA_BYTES)
+        return save_media(raw, key)
+    except Exception as e:  # noqa: BLE001 - a failed download just keeps the remote URL
+        log(f"media download failed for {key}: {e}")
+        return None, None
+
+
+def log(msg):
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- database
+
+DB_LOCK = threading.RLock()
+DB = None
+
+
+def db_init():
+    global DB
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    DB = sqlite3.connect(DB_PATH, check_same_thread=False)
+    DB.row_factory = sqlite3.Row
+    with DB_LOCK:
+        DB.execute("PRAGMA journal_mode=WAL")
+        DB.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS posts (
+                id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                hashtag TEXT,
+                author_name TEXT, author_handle TEXT, author_avatar TEXT,
+                text TEXT, permalink TEXT,
+                media_type TEXT DEFAULT 'none',
+                media_url TEXT, media_local TEXT, media_count INTEGER DEFAULT 0,
+                created_at TEXT, fetched_at TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                flagged INTEGER NOT NULL DEFAULT 0,
+                flag_reason TEXT,
+                moderated_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS posts_status ON posts(status, created_at);
+            CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT);
+            CREATE TABLE IF NOT EXISTS blocked_authors (
+                source TEXT, handle TEXT, created_at TEXT, PRIMARY KEY (source, handle)
+            );
+            """
+        )
+        DB.commit()
+
+
+def get_settings():
+    with DB_LOCK:
+        row = DB.execute("SELECT value FROM settings WHERE id=1").fetchone()
+    return deep_merge(DEFAULT_SETTINGS, json.loads(row["value"]) if row else {})
+
+
+def save_settings(s):
+    with DB_LOCK:
+        DB.execute("INSERT OR REPLACE INTO settings (id, value) VALUES (1, ?)", (json.dumps(s),))
+        DB.commit()
+
+
+def public_post(r):
+    media = None
+    if r["media_local"]:
+        media = "/media/" + r["media_local"]
+    elif r["media_url"]:
+        media = r["media_url"]
+    return {
+        "id": r["id"], "source": r["source"],
+        "author_name": r["author_name"] or "", "author_handle": r["author_handle"] or "",
+        "text": r["text"] or "", "media_type": r["media_type"] if media else "none", "media": media,
+        "media_count": r["media_count"], "created_at": r["created_at"], "pinned": bool(r["pinned"]),
+    }
+
+
+def admin_post(r):
+    p = public_post(r)
+    p.update({
+        "status": r["status"], "flagged": bool(r["flagged"]), "flag_reason": r["flag_reason"] or "",
+        "permalink": r["permalink"] or "", "hashtag": r["hashtag"] or "", "author_avatar": r["author_avatar"] or "",
+        "fetched_at": r["fetched_at"], "moderated_at": r["moderated_at"], "media_remote": r["media_url"] or "",
+    })
+    return p
+
+
+def is_blocked(source, handle):
+    if not handle:
+        return False
+    with DB_LOCK:
+        return DB.execute("SELECT 1 FROM blocked_authors WHERE source=? AND lower(handle)=lower(?)",
+                          (source, handle)).fetchone() is not None
+
+
+def blocked_word_hit(text, settings):
+    words = [w.strip().lower() for w in re.split(r"[,\n]", settings.get("blocked_words", "")) if w.strip()]
+    low = (text or "").lower()
+    for w in words:
+        if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", low):
+            return w
+    return None
+
+
+def post_exists(pid):
+    with DB_LOCK:
+        return DB.execute("SELECT 1 FROM posts WHERE id=?", (pid,)).fetchone() is not None
+
+
+def ingest(item, settings, fetch_media=True):
+    """Insert a normalized post from a source. Returns True if new."""
+    pid = f"{item['source']}:{item['source_id']}"
+    if post_exists(pid):
+        return False
+    status, flagged, reasons = "pending", 0, []
+    if item.get("flag_reason"):
+        flagged = 1
+        reasons.append(item["flag_reason"])
+    hit = blocked_word_hit(item.get("text", "") + " " + item.get("author_name", ""), settings)
+    if hit:
+        flagged = 1
+        reasons.append(f'contains blocked word "{hit}"')
+    if is_blocked(item["source"], item.get("author_handle")):
+        status = "rejected"
+        reasons.append("author is blocked")
+    media_local, media_type = None, item.get("media_type", "none")
+    if item.get("media_local"):
+        media_local = item["media_local"]
+    elif item.get("media_url") and fetch_media and status != "rejected":
+        media_local, kind = download_media(item["media_url"], pid)
+        if kind:
+            media_type = kind
+    with DB_LOCK:
+        cur = DB.execute(
+            """INSERT OR IGNORE INTO posts (id, source, source_id, hashtag, author_name, author_handle, author_avatar,
+               text, permalink, media_type, media_url, media_local, media_count, created_at, fetched_at,
+               status, flagged, flag_reason, moderated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (pid, item["source"], item["source_id"], item.get("hashtag") or settings["hashtag"],
+             item.get("author_name", ""), item.get("author_handle", ""), item.get("author_avatar", ""),
+             item.get("text", ""), item.get("permalink", ""), media_type if (media_local or item.get("media_url")) else "none",
+             item.get("media_url"), media_local, item.get("media_count", 1 if media_local else 0),
+             norm_iso(item.get("created_at")), now_iso(), status, flagged, "; ".join(reasons) or None,
+             now_iso() if status == "rejected" else None),
+        )
+        DB.commit()
+        return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------- sources
+
+SOURCE_STATUS = {}  # name -> {"last_run", "ok", "message", "new"}
+
+
+def tag_in(text, tag, extra_tags=()):
+    t = tag.lower()
+    if t in [x.lower().lstrip("#") for x in extra_tags]:
+        return True
+    return re.search(r"#" + re.escape(t) + r"(?!\w)", (text or "").lower()) is not None
+
+
+SOURCE_WARNINGS = {}  # name -> list of problems that did not stop the whole source
+
+
+def fetch_mastodon(cfg, tag):
+    out, seen, problems = [], set(), []
+    servers = [i.strip().replace("https://", "").strip("/") for i in cfg.get("instances", "").split(",") if i.strip()]
+    if not servers:
+        raise RuntimeError("List at least one Mastodon server, e.g. mastodon.social")
+    for inst in servers:
+        try:
+            data = http_json(f"https://{inst}/api/v1/timelines/tag/{urllib.parse.quote(tag)}?limit=40")
+        except Exception as e:  # noqa: BLE001 - one server failing must not stop the others
+            msg = str(e)
+            if "HTTP 401" in msg or "HTTP 403" in msg or "HTTP 422" in msg:
+                msg = "this server only shows hashtag feeds to logged-in users; remove it or try another"
+            problems.append(f"{inst}: {msg[:140]}")
+            continue
+        for s in data:
+            if s.get("reblog") or s.get("visibility") not in ("public", "unlisted"):
+                continue
+            uri = s.get("uri") or s.get("url")
+            if uri in seen:
+                continue
+            seen.add(uri)
+            media = [m for m in s.get("media_attachments", []) if m.get("type") in ("image", "gifv", "video")]
+            acct = s.get("account", {})
+            handle = acct.get("acct", "")
+            if handle and "@" not in handle:
+                handle += "@" + inst
+            first = media[0] if media else None
+            out.append({
+                "source": "mastodon", "source_id": hashlib.sha1(uri.encode()).hexdigest()[:20],
+                "author_name": acct.get("display_name") or acct.get("username", ""),
+                "author_handle": "@" + handle if handle else "",
+                "author_avatar": acct.get("avatar_static", ""),
+                "text": strip_html(s.get("content", "")),
+                "permalink": s.get("url") or uri,
+                "media_url": first.get("url") if first else None,
+                "media_type": ("video" if first and first["type"] != "image" else "image") if first else "none",
+                "media_count": len(media),
+                "created_at": s.get("created_at"),
+                "flag_reason": "author marked as sensitive" if s.get("sensitive") else (
+                    f'content warning: {s["spoiler_text"]}' if s.get("spoiler_text") else None),
+            })
+    if problems and len(problems) == len(servers):
+        raise RuntimeError("; ".join(problems))
+    SOURCE_WARNINGS["mastodon"] = problems
+    return out
+
+
+_BSKY = {"jwt": None, "at": 0, "key": None}
+BSKY_FLAG_LABELS = {"porn", "sexual", "nudity", "graphic-media", "gore", "!warn", "!hide"}
+
+
+def bsky_token(cfg):
+    key = (cfg.get("handle"), cfg.get("app_password"))
+    if _BSKY["jwt"] and _BSKY["key"] == key and time.time() - _BSKY["at"] < 3600:
+        return _BSKY["jwt"]
+    res = http_json("https://bsky.social/xrpc/com.atproto.server.createSession",
+                    data={"identifier": cfg["handle"].lstrip("@"), "password": cfg["app_password"]})
+    _BSKY.update(jwt=res["accessJwt"], at=time.time(), key=key)
+    return _BSKY["jwt"]
+
+
+def fetch_bluesky(cfg, tag):
+    q = urllib.parse.urlencode({"q": "#" + tag, "sort": "latest", "limit": 50})
+    if cfg.get("handle") and cfg.get("app_password"):
+        data = http_json(f"https://bsky.social/xrpc/app.bsky.feed.searchPosts?{q}",
+                         headers={"Authorization": "Bearer " + bsky_token(cfg)})
+    else:
+        # Without an account. Bluesky has restricted anonymous search before; an app password is more reliable.
+        data = http_json(f"https://api.bsky.app/xrpc/app.bsky.feed.searchPosts?{q}")
+    out = []
+    for p in data.get("posts", []):
+        rec = p.get("record", {})
+        text = rec.get("text", "")
+        if not tag_in(text, tag, rec.get("tags", [])):
+            continue
+        author = p.get("author", {})
+        rkey = p.get("uri", "").rsplit("/", 1)[-1]
+        embed = p.get("embed") or {}
+        if embed.get("$type", "").startswith("app.bsky.embed.recordWithMedia"):
+            embed = embed.get("media") or {}
+        et = embed.get("$type", "")
+        media_url, mtype, count = None, "none", 0
+        if et.startswith("app.bsky.embed.images") and embed.get("images"):
+            media_url, mtype, count = embed["images"][0].get("fullsize"), "image", len(embed["images"])
+        elif et.startswith("app.bsky.embed.video") and embed.get("thumbnail"):
+            media_url, mtype, count = embed["thumbnail"], "image", 1   # HLS video: show poster frame
+        labels = {l.get("val") for l in (p.get("labels") or [])}
+        bad = labels & BSKY_FLAG_LABELS
+        out.append({
+            "source": "bluesky", "source_id": hashlib.sha1(p["uri"].encode()).hexdigest()[:20],
+            "author_name": author.get("displayName") or author.get("handle", ""),
+            "author_handle": "@" + author.get("handle", ""),
+            "author_avatar": author.get("avatar", ""),
+            "text": text,
+            "permalink": f"https://bsky.app/profile/{author.get('handle')}/post/{rkey}",
+            "media_url": media_url, "media_type": mtype, "media_count": count,
+            "created_at": rec.get("createdAt") or p.get("indexedAt"),
+            "flag_reason": f"Bluesky label: {', '.join(sorted(bad))}" if bad else None,
+        })
+    return out
+
+
+_IG = {}
+
+
+def fetch_instagram(cfg, tag):
+    if not (cfg.get("user_id") and cfg.get("access_token")):
+        raise RuntimeError("Instagram needs a Business/Creator user ID and an access token")
+    base = f"https://graph.facebook.com/{cfg.get('graph_version') or 'v23.0'}"
+    tok = urllib.parse.quote(cfg["access_token"])
+    uid = urllib.parse.quote(cfg["user_id"])
+    hid = _IG.get(tag)
+    if not hid:
+        res = http_json(f"{base}/ig_hashtag_search?user_id={uid}&q={urllib.parse.quote(tag)}&access_token={tok}")
+        if not res.get("data"):
+            raise RuntimeError(f"Instagram has no hashtag #{tag}")
+        hid = _IG[tag] = res["data"][0]["id"]
+    fields = "id,caption,media_type,media_url,permalink,timestamp,children{media_type,media_url}"
+    res = http_json(f"{base}/{hid}/recent_media?user_id={uid}&fields={urllib.parse.quote(fields)}&limit=50&access_token={tok}")
+    out = []
+    for m in res.get("data", []):
+        url, mtype, count = m.get("media_url"), m.get("media_type"), 1
+        if mtype == "CAROUSEL_ALBUM":
+            kids = (m.get("children") or {}).get("data", [])
+            count = len(kids)
+            if kids:
+                url, mtype = kids[0].get("media_url"), kids[0].get("media_type")
+        out.append({
+            "source": "instagram", "source_id": m["id"],
+            # The hashtag API does not reveal who posted; the permalink does.
+            "author_name": "", "author_handle": "",
+            "text": m.get("caption", ""), "permalink": m.get("permalink", ""),
+            "media_url": url, "media_type": "video" if mtype == "VIDEO" else "image", "media_count": count,
+            "created_at": m.get("timestamp"),
+        })
+    return out
+
+
+FETCHERS = {"mastodon": fetch_mastodon, "bluesky": fetch_bluesky, "instagram": fetch_instagram}
+POLL_NOW = threading.Event()
+
+
+def poll_once():
+    settings = get_settings()
+    tag = clean_tag(settings["hashtag"])
+    if not tag:
+        return
+    for name, fn in FETCHERS.items():
+        cfg = settings["sources"].get(name, {})
+        if not cfg.get("enabled"):
+            SOURCE_STATUS.pop(name, None)
+            continue
+        try:
+            SOURCE_WARNINGS[name] = []
+            items = fn(cfg, tag)
+            new = sum(1 for it in items if ingest(it, settings))
+            warn = SOURCE_WARNINGS.get(name) or []
+            SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": not warn, "new": new,
+                                   "message": f"{len(items)} found, {new} new" + ("; " + "; ".join(warn) if warn else "")}
+            if new:
+                log(f"{name}: {new} new posts for #{tag}")
+        except Exception as e:  # noqa: BLE001 - keep polling other sources
+            SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": False, "new": 0, "message": str(e)[:300]}
+            log(f"{name} failed: {e}")
+
+
+def poller():
+    while True:
+        try:
+            poll_once()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        wait = max(15, int(get_settings().get("poll_seconds") or 60))
+        POLL_NOW.wait(wait)
+        POLL_NOW.clear()
+
+
+# ---------------------------------------------------------------- HTTP
+
+SUBMIT_HITS = {}  # ip -> [timestamps]
+SCREENS = {}      # "name|ip" -> heartbeat info from each wall display
+SCREEN_ONLINE_SECONDS = 20
+
+
+def screens_payload():
+    now = time.time()
+    for k in [k for k, v in SCREENS.items() if now - v["last_seen"] > 6 * 3600]:
+        SCREENS.pop(k, None)
+    out = []
+    for v in sorted(SCREENS.values(), key=lambda x: x["name"].lower()):
+        age = now - v["last_seen"]
+        out.append(dict(v, seconds_ago=int(age), online=age <= SCREEN_ONLINE_SECONDS))
+    return out
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".ico": "image/x-icon", ".json": "application/json",
+}
+
+
+class ApiError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "GradWall/1.0"
+    serve_static = False
+
+    def log_message(self, fmt, *args):  # quieter logs: only errors
+        if args and str(args[1]).startswith(("4", "5")) and str(args[1]) not in ("401", "404", "304"):
+            log(f"{self.address_string()} {fmt % args}")
+
+    # ---- helpers
+    def client_ip(self):
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def send_json(self, obj, code=200, etag=False):
+        body = json.dumps(obj, separators=(",", ":")).encode()
+        if etag:
+            tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+            if self.headers.get("If-None-Match") == tag:
+                self.send_response(304)
+                self.send_header("ETag", tag)
+                self.end_headers()
+                return
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        if etag:
+            self.send_header("ETag", tag)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY_BYTES:
+            raise ApiError(413, "Upload is too large")
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "Invalid JSON") from None
+
+    def is_admin_path(self, path):
+        return path == "/admin" or path.startswith("/admin/") or path.startswith("/api/admin/")
+
+    def check_auth(self):
+        if not ADMIN_PASSWORD:
+            return True
+        h = self.headers.get("Authorization", "")
+        if h.startswith("Basic "):
+            try:
+                _, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
+                if hmac.compare_digest(pw.encode(), ADMIN_PASSWORD.encode()):
+                    return True
+            except (ValueError, UnicodeDecodeError):
+                pass
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="GradWall moderation", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
+    # ---- dispatch
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_HEAD(self):
+        self.dispatch("GET")
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+    def dispatch(self, method):
+        url = urllib.parse.urlsplit(self.path)
+        path = url.path
+        qs = urllib.parse.parse_qs(url.query)
+        if self.is_admin_path(path) and not self.check_auth():
+            return
+        try:
+            if path.startswith("/api/"):
+                return self.route_api(method, path, qs)
+            if method == "GET":
+                return self.route_static(path)
+            raise ApiError(405, "Method not allowed")
+        except ApiError as e:
+            self.send_json({"error": str(e)}, e.code)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            self.send_json({"error": "Server error"}, 500)
+
+    def route_api(self, method, path, qs):
+        key = (method, path)
+        if key == ("GET", "/api/health"):
+            return self.send_json({"ok": True, "time": now_iso()})
+        if key == ("GET", "/api/public-config"):
+            return self.api_public_config()
+        if key == ("GET", "/api/wall"):
+            return self.api_wall(qs)
+        if key == ("POST", "/api/submit"):
+            return self.api_submit()
+        if key == ("GET", "/api/admin/posts"):
+            return self.api_admin_posts(qs)
+        if key == ("GET", "/api/admin/screens"):
+            return self.send_json({"screens": screens_payload()})
+        if key == ("POST", "/api/admin/screens/forget"):
+            SCREENS.clear()
+            return self.send_json({"screens": []})
+        if key == ("GET", "/api/admin/stats"):
+            return self.send_json(stats())
+        if method == "POST" and path.startswith("/api/admin/posts/"):
+            return self.api_update_post(urllib.parse.unquote(path[len("/api/admin/posts/"):]))
+        if key == ("POST", "/api/admin/bulk"):
+            return self.api_bulk()
+        if key == ("POST", "/api/admin/block"):
+            return self.api_block(True)
+        if key == ("POST", "/api/admin/unblock"):
+            return self.api_block(False)
+        if key == ("GET", "/api/admin/settings"):
+            return self.send_json(admin_settings_payload())
+        if key == ("POST", "/api/admin/settings"):
+            return self.api_save_settings()
+        if key == ("POST", "/api/admin/fetch"):
+            POLL_NOW.set()
+            return self.send_json({"ok": True})
+        raise ApiError(404, "Not found")
+
+    # ---- public API
+    def api_wall(self, qs):
+        s = get_settings()
+        cfg = {k: s[k] for k in ("title", "hashtag", "tagline", "accent", "rotate_seconds", "paused",
+                                 "pause_message", "show_qr", "submit_url", "guest_wifi_ssid", "guest_wifi_password")}
+        if not s["show_qr"]:
+            cfg["guest_wifi_password"] = ""   # only reveal it while the QR is meant to be on the wall
+        cfg["hashtag"] = clean_tag(cfg["hashtag"])
+        cfg["submit_enabled"] = bool(s["sources"]["submit"].get("enabled"))
+        cfg["networks"] = [label for key, label in (("instagram", "Instagram"), ("bluesky", "Bluesky"), ("mastodon", "Mastodon"))
+                           if s["sources"][key].get("enabled")]
+        posts = []
+        total = 0
+        if not s["paused"]:
+            with DB_LOCK:
+                rows = DB.execute("SELECT * FROM posts WHERE status='approved' ORDER BY created_at DESC LIMIT 200").fetchall()
+                total = DB.execute("SELECT COUNT(*) FROM posts WHERE status='approved'").fetchone()[0]
+            posts = [public_post(r) for r in rows]
+        self.record_screen(posts)
+        return self.send_json({"config": cfg, "posts": posts, "total": total}, etag=True)
+
+    def record_screen(self, posts):
+        """Each wall polls every few seconds and says who it is in headers, so staff can see every screen."""
+        h = self.headers
+        ip = self.client_ip()
+        name = (h.get("X-Screen-Name") or "").strip()[:40] or ip
+        showing_id = (h.get("X-Screen-Showing") or "")[:200]
+        showing = next((p for p in posts if p["id"] == showing_id), None)
+        key = f"{name}|{ip}"
+        prev = SCREENS.get(key, {})
+        SCREENS[key] = {
+            "name": name, "ip": ip,
+            "layout": (h.get("X-Screen-Layout") or "")[:12],
+            "size": (h.get("X-Screen-Size") or "")[:20],
+            "showing": (showing["author_handle"] or showing["author_name"] or "a post") if showing else
+                       ("title card (wall hidden)" if not posts and get_settings()["paused"] else "waiting for posts" if not posts else ""),
+            "last_seen": time.time(),
+            "first_seen": prev.get("first_seen", time.time()),
+        }
+
+    def api_public_config(self):
+        """The little the upload page needs. The guest Wi-Fi can reach this, but not /api/wall."""
+        s = get_settings()
+        return self.send_json({"config": {
+            "title": s["title"], "hashtag": clean_tag(s["hashtag"]), "accent": s["accent"],
+            "submit_enabled": bool(s["sources"]["submit"].get("enabled")),
+        }})
+
+    def api_submit(self):
+        s = get_settings()
+        if not s["sources"]["submit"].get("enabled"):
+            raise ApiError(403, "Submissions are closed right now")
+        ip = self.client_ip()
+        hits = [t for t in SUBMIT_HITS.get(ip, []) if time.time() - t < 600]
+        if len(hits) >= 6:
+            raise ApiError(429, "You've shared a lot. Give it a few minutes and try again.")
+        body = self.read_json()
+        name = str(body.get("name", "")).strip()[:60]
+        handle = str(body.get("handle", "")).strip()[:60]
+        if handle and not handle.startswith("@"):
+            handle = "@" + handle
+        text = str(body.get("text", "")).strip()[:500]
+        image = str(body.get("image", ""))
+        if not image and not text:
+            raise ApiError(400, "Add a photo or a message")
+        source_id = secrets.token_hex(8)
+        media_local, kind = None, None
+        if image:
+            m = re.match(r"^data:[\w/+.-]+;base64,(.*)$", image, re.S)
+            if not m:
+                raise ApiError(400, "Photo could not be read")
+            try:
+                raw = base64.b64decode(m.group(1), validate=False)
+            except ValueError:
+                raise ApiError(400, "Photo could not be read") from None
+            media_local, kind = save_media(raw, "submit:" + source_id)
+            if not media_local or kind != "image":
+                raise ApiError(400, "Please upload a JPG, PNG, WebP or GIF photo")
+        SUBMIT_HITS[ip] = hits + [time.time()]
+        ingest({
+            "source": "submit", "source_id": source_id, "author_name": name, "author_handle": handle,
+            "text": text, "media_local": media_local, "media_type": kind or "none",
+            "media_count": 1 if media_local else 0, "created_at": now_iso(),
+        }, s, fetch_media=False)
+        return self.send_json({"ok": True})
+
+    # ---- admin API
+    def api_admin_posts(self, qs):
+        status = (qs.get("status") or ["pending"])[0]
+        q = (qs.get("q") or [""])[0].strip()
+        source = (qs.get("source") or [""])[0]
+        limit = min(500, int((qs.get("limit") or ["200"])[0]))
+        where, args = [], []
+        if status in ("pending", "approved", "rejected"):
+            where.append("status=?")
+            args.append(status)
+        elif status == "flagged":
+            where.append("flagged=1 AND status='pending'")
+        elif status == "pinned":
+            where.append("pinned=1 AND status='approved'")
+        if source:
+            where.append("source=?")
+            args.append(source)
+        if q:
+            where.append("(text LIKE ? OR author_name LIKE ? OR author_handle LIKE ?)")
+            args += [f"%{q}%"] * 3
+        order = "created_at ASC" if status in ("pending", "flagged") else "COALESCE(moderated_at, created_at) DESC"
+        sql = "SELECT * FROM posts" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order} LIMIT ?"
+        with DB_LOCK:
+            rows = DB.execute(sql, args + [limit]).fetchall()
+        return self.send_json({"posts": [admin_post(r) for r in rows], "stats": stats(), "screens": screens_payload()})
+
+    def api_update_post(self, pid):
+        body = self.read_json()
+        sets, args = [], []
+        if body.get("status") in ("pending", "approved", "rejected"):
+            sets += ["status=?", "moderated_at=?"]
+            args += [body["status"], now_iso()]
+            if body["status"] != "approved":
+                sets.append("pinned=0")
+        if "pinned" in body:
+            sets.append("pinned=?")
+            args.append(1 if body["pinned"] else 0)
+        if not sets:
+            raise ApiError(400, "Nothing to change")
+        with DB_LOCK:
+            cur = DB.execute(f"UPDATE posts SET {', '.join(sets)} WHERE id=?", args + [pid])
+            DB.commit()
+            if not cur.rowcount:
+                raise ApiError(404, "Post not found")
+            row = DB.execute("SELECT * FROM posts WHERE id=?", (pid,)).fetchone()
+        return self.send_json({"post": admin_post(row), "stats": stats()})
+
+    def api_bulk(self):
+        body = self.read_json()
+        ids = [str(i) for i in body.get("ids", [])][:1000]
+        status = body.get("status")
+        if status not in ("pending", "approved", "rejected") or not ids:
+            raise ApiError(400, "Need ids and a status")
+        with DB_LOCK:
+            DB.executemany("UPDATE posts SET status=?, moderated_at=?, pinned=CASE WHEN ?='approved' THEN pinned ELSE 0 END WHERE id=?",
+                           [(status, now_iso(), status, i) for i in ids])
+            DB.commit()
+        return self.send_json({"ok": True, "stats": stats()})
+
+    def api_block(self, block):
+        body = self.read_json()
+        source, handle = str(body.get("source", "")), str(body.get("handle", "")).strip()
+        if not source or not handle:
+            raise ApiError(400, "Need source and handle")
+        with DB_LOCK:
+            if block:
+                DB.execute("INSERT OR IGNORE INTO blocked_authors VALUES (?,?,?)", (source, handle, now_iso()))
+                DB.execute("UPDATE posts SET status='rejected', pinned=0, moderated_at=? WHERE source=? AND lower(author_handle)=lower(?)",
+                           (now_iso(), source, handle))
+            else:
+                DB.execute("DELETE FROM blocked_authors WHERE source=? AND lower(handle)=lower(?)", (source, handle))
+            DB.commit()
+        return self.send_json({"ok": True, "stats": stats()})
+
+    def api_save_settings(self):
+        body = self.read_json()
+        cur = get_settings()
+        for k in ("title", "tagline", "pause_message", "submit_url", "blocked_words", "accent",
+                  "guest_wifi_ssid", "guest_wifi_password"):
+            if k in body:
+                cur[k] = str(body[k])[:2000]
+        if "hashtag" in body:
+            tag = clean_tag(str(body["hashtag"]))
+            if not tag:
+                raise ApiError(400, "Hashtag can only contain letters, numbers and _")
+            cur["hashtag"] = tag
+        cur["guest_wifi_ssid"] = cur["guest_wifi_ssid"].strip()
+        if len(cur["guest_wifi_ssid"].encode()) > 32:
+            raise ApiError(400, "Wi-Fi names can be at most 32 characters")
+        if cur["guest_wifi_password"] and not 8 <= len(cur["guest_wifi_password"]) <= 63:
+            raise ApiError(400, "Wi-Fi passwords are 8 to 63 characters (or leave it blank for an open network)")
+        if "accent" in body and not re.match(r"^#[0-9a-fA-F]{6}$", cur["accent"]):
+            raise ApiError(400, "Accent must be a hex colour like #ff5a1f")
+        for k, lo, hi in (("rotate_seconds", 3, 120), ("poll_seconds", 15, 3600)):
+            if k in body:
+                cur[k] = max(lo, min(hi, int(body[k])))
+        for k in ("paused", "show_qr"):
+            if k in body:
+                cur[k] = bool(body[k])
+        for src, fields in (body.get("sources") or {}).items():
+            if src not in cur["sources"]:
+                continue
+            for f, v in fields.items():
+                if f not in cur["sources"][src]:
+                    continue
+                if (src, f) in SECRET_FIELDS and (v is None or v == "" or v == "__keep__"):
+                    continue  # blank secret field means "keep the saved one"
+                if (src, f) in SECRET_FIELDS and v == "__clear__":
+                    v = ""
+                cur["sources"][src][f] = bool(v) if f == "enabled" else str(v).strip()
+        save_settings(cur)
+        if any(k in body for k in ("hashtag", "sources")):
+            POLL_NOW.set()
+        return self.send_json(admin_settings_payload())
+
+    # ---- static (dev mode, or when not using nginx)
+    def route_static(self, path):
+        if path in ("/", ""):
+            return self.redirect("/display/")
+        if path in ("/admin", "/display", "/submit"):
+            return self.redirect(path + "/")
+        if path.startswith("/admin/") or self.serve_static:
+            if path.startswith("/media/"):
+                base, rel = MEDIA_DIR, path[len("/media/"):]
+            else:
+                base, rel = WEB_DIR, path.lstrip("/")
+            if rel.endswith("/") or rel == "":
+                rel += "index.html"
+            target = (base / urllib.parse.unquote(rel)).resolve()
+            if base.resolve() in target.parents and target.is_file():
+                data = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", STATIC_TYPES.get(target.suffix.lower(), "application/octet-stream"))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-cache" if target.suffix == ".html" else "public, max-age=3600")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+        raise ApiError(404, "Not found")
+
+    def redirect(self, to):
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def stats():
+    with DB_LOCK:
+        rows = DB.execute("SELECT status, COUNT(*) n FROM posts GROUP BY status").fetchall()
+        flagged = DB.execute("SELECT COUNT(*) FROM posts WHERE flagged=1 AND status='pending'").fetchone()[0]
+        pinned = DB.execute("SELECT COUNT(*) FROM posts WHERE pinned=1 AND status='approved'").fetchone()[0]
+    out = {"pending": 0, "approved": 0, "rejected": 0}
+    out.update({r["status"]: r["n"] for r in rows})
+    out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"])
+    return out
+
+
+def admin_settings_payload():
+    s = get_settings()
+    masked = json.loads(json.dumps(s))
+    for src, f in SECRET_FIELDS:
+        masked["sources"][src][f + "_set"] = bool(s["sources"][src].get(f))
+        masked["sources"][src][f] = ""
+    with DB_LOCK:
+        blocked = [dict(r) for r in DB.execute("SELECT source, handle, created_at FROM blocked_authors ORDER BY created_at DESC")]
+    return {"settings": masked, "source_status": SOURCE_STATUS, "blocked_authors": blocked, "stats": stats(),
+            "admin_password_set": bool(ADMIN_PASSWORD)}
+
+
+# ---------------------------------------------------------------- demo data
+
+DEMO = [
+    ("Maya Okafor", "@maya.makes", "Final poster series is UP. Three years of grid obsession in one wall #{tag}", "#1d3cff", "#ffd400", "GRID\nSYSTEMS"),
+    ("Jonah Reyes", "@jreyes.design", "Type specimen for my thesis typeface, Halcyon Mono. Come touch the risograph prints! #{tag}", "#111111", "#f4f1ea", "Aa\nHalcyon"),
+    ("Priya S.", "@priyadraws", "So proud of everyone in this cohort #{tag}", None, None, None),
+    ("Leo Park", "@leo.park", "Brand identity for a fictional botanical lab. The motion version is looping in room 204 #{tag}", "#0f5132", "#b8f2c9", "FLORA\nLAB"),
+    ("Sam Whitfield", "@samwhit", "Zine table is stacked. Take one, leave a note #{tag}", "#ff5a1f", "#1a1a1a", "ZINE\nSTACK"),
+    ("Ava Lindqvist", "@ava.lq", "Packaging system for a zero-waste tea brand #{tag}", "#e9d8c4", "#6b2d1a", "STEEP"),
+    ("Dr. Morales", "@prof_morales", "Every year this show gets better. Congratulations, graduates. #{tag}", None, None, None),
+    ("Kai Thompson", "@kaithompson", "Data viz on 10 years of city bike rides #{tag}", "#0b0b2a", "#5ef2ff", "10Y\nRIDES"),
+]
+
+
+def demo_svg(bg, fg, label, w, h):
+    lines = label.split("\n")
+    size = int(w / max(4.2, max(len(l) for l in lines) * 0.62))
+    y0 = h / 2 - (len(lines) - 1) * size * 0.45
+    texts = "".join(
+        f'<text x="{w * 0.08:.0f}" y="{y0 + i * size * 0.9:.0f}" font-family="Arial Black, Arial, sans-serif" '
+        f'font-weight="900" font-size="{size}" fill="{fg}" dominant-baseline="middle">{html.escape(l)}</text>'
+        for i, l in enumerate(lines))
+    deco = "".join(f'<rect x="{w * 0.08 + i * w * 0.06:.0f}" y="{h * 0.84:.0f}" width="{w * 0.035:.0f}" height="{w * 0.035:.0f}" fill="{fg}" opacity="{1 - i * 0.12:.2f}"/>' for i in range(6))
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
+            f'<rect width="100%" height="100%" fill="{bg}"/>{texts}{deco}</svg>')
+
+
+def seed_demo():
+    s = get_settings()
+    tag = clean_tag(s["hashtag"])
+    sizes = [(1600, 1200), (1080, 1350), None, (1600, 900), (1080, 1080), (1200, 1500), None, (1600, 1000)]
+    sources = ["submit", "mastodon", "bluesky", "submit", "mastodon", "bluesky", "submit", "instagram"]
+    for i, (name, handle, text, bg, fg, label) in enumerate(DEMO):
+        sid = f"demo{i}"
+        media_local = None
+        if bg:
+            w, h = sizes[i]
+            media_local = f"demo-{i}.svg"
+            (MEDIA_DIR / media_local).write_text(demo_svg(bg, fg, label, w, h))
+        ingest({"source": sources[i], "source_id": sid, "author_name": name, "author_handle": handle,
+                "text": text.format(tag=tag), "media_local": media_local, "media_type": "image" if bg else "none",
+                "created_at": datetime.fromtimestamp(time.time() - (len(DEMO) - i) * 600, timezone.utc).isoformat()},
+               s, fetch_media=False)
+    with DB_LOCK:
+        DB.execute("UPDATE posts SET status='approved', moderated_at=? WHERE source_id LIKE 'demo%' AND source_id NOT IN ('demo6','demo7')", (now_iso(),))
+        DB.commit()
+    log("Demo posts added: 6 approved, 2 pending.")
+
+
+# ---------------------------------------------------------------- main
+
+
+def main():
+    ap = argparse.ArgumentParser(description="GradWall backend")
+    ap.add_argument("--host", default=os.environ.get("GRADWALL_HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("GRADWALL_PORT", "8787")))
+    ap.add_argument("--static", action="store_true", help="also serve web/ and media/ (no nginx)")
+    ap.add_argument("--no-poll", action="store_true", help="do not fetch from social networks")
+    ap.add_argument("--seed-demo", action="store_true", help="insert demo posts and exit")
+    args = ap.parse_args()
+
+    db_init()
+    if args.seed_demo:
+        seed_demo()
+        return
+    Handler.serve_static = args.static
+    if not args.no_poll:
+        threading.Thread(target=poller, daemon=True).start()
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    log(f"GradWall on http://{args.host}:{args.port}  (static={'on' if args.static else 'off'}, "
+        f"admin password={'set' if ADMIN_PASSWORD else 'NOT SET'})")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())
