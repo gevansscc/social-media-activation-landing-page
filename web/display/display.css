@@ -72,6 +72,16 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 }
 .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 
+/* voice message: the waveform GIF (background #111 matches the GIF's own) */
+.art.voice { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px;
+  padding: 0 7%; box-sizing: border-box; background: #111; }
+.voice .wave { width: 100%; height: auto; image-rendering: pixelated; }
+.voice-label { margin: 0; display: flex; align-items: center; gap: 14px; color: var(--accent);
+  font: 600 22px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; }
+.voice-label i { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); animation: voicePulse 1.6s ease-in-out infinite; }
+.voice-len { margin: 0; font: 500 22px/1 var(--mono); letter-spacing: .08em; color: #8d8a84; }
+@keyframes voicePulse { 50% { opacity: .25; } }
+
 .cap {
   position: relative; flex: none;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 32px; row-gap: 12px;
@@ -148,6 +158,10 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 .portrait .thumb.t-quote { font-size: 15px; }
 .thumb.t-quote span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .thumb.t-empty { background: transparent; border: 1.5px dashed var(--line); }
+.thumb.t-voice { background: #111; display: flex; align-items: center; }
+.thumb.t-voice img { height: auto; object-fit: contain; image-rendering: pixelated; }
+.thumb.t-voice span { position: absolute; left: 8px; top: 8px; font: 600 11px/1 var(--mono); letter-spacing: .12em;
+  text-transform: uppercase; color: var(--accent); }
 .thumb.enter { animation: thumbIn .6s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes thumbIn { from { opacity: 0; transform: translateY(16px); } }
 

@@ -27,6 +27,19 @@
   .pick b { display: block; font-size: 20px; }
   .pick small { color: #8d8a84; }
   .pick img, .pick video { display: block; width: 100%; max-height: 70svh; object-fit: contain; background: #000; }
+  .voicebtn { position: relative; display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 16px 18px; border: 1px solid #3a3936;
+    border-radius: 14px; background: #151514; cursor: pointer; font-weight: 600; margin-top: -6px; }
+  .voicebtn:focus-within { border-color: var(--accent); }
+  .voicebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  .voicebtn .dot { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; }
+  .voicebtn .dot::after { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+  .voicebtn small { display: block; font-weight: 400; color: #8d8a84; font-size: 14px; }
+  .orfile { margin: 10px 0 0; font-size: 14px; color: #8d8a84; }
+  .orfile label { display: inline; font: inherit; color: #c9c6bf; text-decoration: underline; cursor: pointer; position: relative; }
+  .orfile input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .voicecard { display: grid; place-items: center; gap: 16px; width: 100%; padding: 36px 20px; box-sizing: border-box; }
+  .voicecard .big { font-weight: 850; font-stretch: 62%; text-transform: uppercase; font-size: 40px; line-height: .9; color: var(--accent); }
+  .voicecard audio { width: 100%; position: relative; z-index: 1; }
   .vidnote { margin: -8px 0 0; font-size: 14px; color: #c9c6bf; }
   .bar { height: 6px; border-radius: 3px; background: #2d2c2a; overflow: hidden; margin-top: -6px; }
   .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
@@ -69,6 +82,11 @@
         <input type="file" id="file" accept="image/*" aria-label="Choose a photo">
         <div id="pickEmpty"><span class="plus">+</span><b>Add a <span class="what">photo</span></b><small>Take one or choose from your library</small></div>
       </div>
+      <div id="voiceRow" hidden>
+        <label class="voicebtn"><input type="file" id="voice" aria-label="Record a voice message">
+          <span class="dot"></span><span>Leave a voice message<small id="voiceHint">Record a short message for the graduates</small></span></label>
+        <p class="orfile">or <label>choose a recording you already have<input type="file" id="voiceFile" accept="audio/*,video/*"></label></p>
+      </div>
       <p class="vidnote" id="vidNote" hidden></p>
       <label>Say something
         <textarea id="text" maxlength="500" placeholder="What caught your eye?"></textarea></label>
@@ -78,7 +96,7 @@
         <label><span>Handle <span class="opt">optional</span></span><input type="text" id="handle" maxlength="60" placeholder="@you" autocapitalize="off" autocomplete="off"></label>
       </div>
       <label class="consent"><input type="checkbox" id="consent">
-        <span>I took this <span class="what">photo</span> or have permission to share it, and I'm happy for it to be shown on screen at the show.</span></label>
+        <span>I made this <span class="what">photo</span> or have permission to share it, and I'm happy for it to be shown or played at the show.</span></label>
       <p class="err" id="err" hidden></p>
       <button type="submit" id="send">Send to the wall</button>
       <div class="bar" id="bar" hidden><i></i></div>
@@ -98,13 +116,13 @@
   <p class="fine" id="cnaHint">Upload button not opening? Close this window, choose to stay connected
     (&ldquo;Use without internet&rdquo; on iPhone, &ldquo;Keep Wi-Fi connection&rdquo; on Android), then open your browser and go to
     <b id="hostName"></b>.</p>
-  <p class="fine">Posts are reviewed before they go on screen. Only the <span class="what">photo</span>, message, name and handle you give here are kept.<span id="soundNote" hidden> Videos play without sound, and the location saved in them is removed.</span></p>
+  <p class="fine">Posts are reviewed before they go on screen. Only the <span class="what">photo</span>, message, name and handle you give here are kept.<span id="soundNote" hidden> The location saved in videos and recordings is removed. For a voice message, only the sound is kept, never the picture.</span></p>
 </main>
 <script src="/assets/common.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  let imageData = null, videoFile = null, maxSecs = 20, maxMB = 200, videoOK = false;
+  let imageData = null, videoFile = null, voiceFile = null, maxSecs = 20, maxMB = 200, videoOK = false, audioOK = false, maxVoice = 60;
   // Only on the upload Wi-Fi (served at the site root) is the phone likely inside a sign-in window.
   if (location.pathname === "/") $("hostName").textContent = location.host;
   else $("cnaHint").hidden = true;
@@ -117,12 +135,29 @@
     document.title = `Share to #${c.hashtag}`;
     fitTag();
     if (!c.submit_enabled) { $("formView").hidden = true; $("closedView").hidden = false; }
+    maxMB = c.max_video_mb || 200;
     if (c.video_enabled) {
-      videoOK = true; maxSecs = c.max_video_seconds || 20; maxMB = c.max_video_mb || 200;
+      videoOK = true; maxSecs = c.max_video_seconds || 20;
       $("file").accept = "image/*,video/*"; $("file").setAttribute("aria-label", "Choose a photo or video");
-      document.querySelectorAll(".what").forEach(n => n.textContent = "photo or video");
       $("soundNote").hidden = false;
     }
+    if (c.audio_enabled) {
+      audioOK = true; maxVoice = c.max_audio_seconds || 60;
+      $("voiceRow").hidden = false; $("soundNote").hidden = false;
+      // Web pages can't use the microphone over plain HTTP, so hand over to the phone's own recorder:
+      // Android opens its voice recorder; iPhone opens the front camera (only the sound is kept).
+      const v = $("voice");
+      if (/Android/i.test(navigator.userAgent)) { v.accept = "audio/*"; v.setAttribute("capture", ""); }
+      else {
+        v.accept = "video/*"; v.setAttribute("capture", "user");
+        $("voiceHint").textContent = "Your camera opens to record. Only the sound is kept, never the picture.";
+      }
+    }
+    const what = ["photo"].concat(videoOK ? ["video"] : [], audioOK ? ["voice message"] : []);
+    const whatText = what.length > 1 ? what.slice(0, -1).join(", ") + " or " + what[what.length - 1] : what[0];
+    document.querySelectorAll(".what").forEach(n => n.textContent = whatText);
+    // The big picker is for pictures; the voice button sits below it.
+    document.querySelectorAll("#pickEmpty .what").forEach(n => n.textContent = videoOK ? "photo or video" : "photo");
   }).catch(() => {});
 
   function fitTag() {
@@ -154,9 +189,13 @@
   }
 
   function clearPick() {
-    imageData = null; videoFile = null;
+    imageData = null; videoFile = null; voiceFile = null;
     const pick = $("pick");
-    pick.querySelectorAll("img, video, .change").forEach(n => { if (n.src && n.src.startsWith("blob:")) URL.revokeObjectURL(n.src); n.remove(); });
+    pick.querySelectorAll("img, video, .change, .voicecard").forEach(n => {
+      const m = n.matches(".voicecard") ? n.querySelector("audio") : n;
+      if (m && m.src && m.src.startsWith("blob:")) URL.revokeObjectURL(m.src);
+      n.remove();
+    });
     pick.classList.remove("has"); $("pickEmpty").hidden = false; $("vidNote").hidden = true;
   }
   function showPicked(node, label) {
@@ -195,7 +234,30 @@
     } catch (err) { imageData = null; showErr(err.message); }
   };
 
-  // Videos go up as the file itself, with a progress bar (they can be tens of MB on show Wi-Fi).
+  // A voice message, from the phone's recorder or camera, or a recording they already have.
+  function pickVoice(e) {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    showErr(""); clearPick();
+    if (f.size > maxMB * 1048576) return showErr(`That recording is over ${maxMB} MB. Try a shorter one.`);
+    voiceFile = f;
+    const card = document.createElement("div"); card.className = "voicecard";
+    const big = document.createElement("span"); big.className = "big"; big.textContent = "Voice message";
+    const a = document.createElement("audio"); a.controls = true; a.src = URL.createObjectURL(f);
+    card.append(big, a);
+    const note = $("vidNote");
+    note.textContent = `Played at the show, up to ${maxVoice} seconds. Only the sound is kept.`;
+    note.hidden = false;
+    a.onloadedmetadata = () => {
+      if (isFinite(a.duration) && a.duration > maxVoice + 0.5) note.textContent = `Only the first ${maxVoice} seconds will be played. Only the sound is kept.`;
+    };
+    showPicked(card, "Change");
+  }
+  $("voice").onchange = pickVoice;
+  $("voiceFile").onchange = pickVoice;
+
+  // Videos and voice messages go up as the file itself, with a progress bar (tens of MB on show Wi-Fi).
   function sendVideo(file, fields, onProgress) {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
@@ -220,20 +282,23 @@
   $("form").onsubmit = async e => {
     e.preventDefault();
     const text = $("text").value.trim();
-    if (!imageData && !videoFile && !text) return showErr(videoOK ? "Add a photo, a video or a message." : "Add a photo or a message.");
+    if (!imageData && !videoFile && !voiceFile && !text) return showErr("Add something to share, or a few words.");
     if (!$("consent").checked) return showErr("Please tick the box to say it's OK to show this.");
     showErr("");
     const btn = $("send");
     btn.disabled = true; btn.textContent = "Sending…";
     try {
-      if (videoFile) {
+      if (videoFile || voiceFile) {
         const bar = $("bar"), fill = bar.firstElementChild;
         bar.hidden = false; fill.style.width = "0";
-        await sendVideo(videoFile, { "X-Post-Text": text, "X-Post-Name": $("name").value, "X-Post-Handle": $("handle").value }, f => {
+        const fields = { "X-Post-Kind": voiceFile ? "audio" : "video", "X-Post-Text": text, "X-Post-Name": $("name").value, "X-Post-Handle": $("handle").value };
+        await sendVideo(videoFile || voiceFile, fields, f => {
           fill.style.width = Math.round(f * 100) + "%";
           btn.textContent = f < 1 ? `Uploading… ${Math.round(f * 100)}%` : "Almost there…";
         }).finally(() => { bar.hidden = true; });
-        $("doneMsg").textContent = "Your video is in the queue. We get it ready for the screens, our team checks it, and then it appears on the wall.";
+        $("doneMsg").textContent = voiceFile
+          ? "Your voice message is in the queue. Once our team has listened to it, it'll be played at the show."
+          : "Your video is in the queue. We get it ready for the screens, our team checks it, and then it appears on the wall.";
       } else {
         const r = await fetch("/api/submit", {
           method: "POST", headers: { "Content-Type": "application/json" },

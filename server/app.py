@@ -68,7 +68,8 @@ DEFAULT_SETTINGS = {
     "poll_seconds": 60,
     "blocked_words": "",
     "sources": {
-        "submit": {"enabled": True, "video": True, "max_video_seconds": 20},
+        "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
+                   "audio": True, "max_audio_seconds": 60},
         "mastodon": {"enabled": False, "instances": "mastodon.social"},
         "bluesky": {"enabled": False, "handle": "", "app_password": ""},
         "instagram": {"enabled": False, "user_id": "", "access_token": "", "graph_version": "v23.0"},
@@ -161,6 +162,17 @@ def sniff_media(head):
     return None, None
 
 
+def sniff_audio(head):
+    """Recordings a phone's voice recorder may produce (judged by content). MP4/M4A/MOV count as video above."""
+    if head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
+        return "audio"          # MP3, or ADTS AAC
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "audio"
+    if head[:4] in (b"OggS", b"fLaC") or head[:5] == b"#!AMR":
+        return "audio"
+    return None
+
+
 def save_media(data, key):
     ext, kind = sniff_media(data[:16])
     if not ext:
@@ -232,8 +244,12 @@ def nice():
         pass
 
 
-def convert_video(src, key, max_seconds, protocols="file"):
-    """Convert src (a file path, or an HLS/MP4 URL) into media/<hash>.mp4 + .jpg. Returns the file name."""
+LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"   # every clip and message at the same, comfortable loudness
+
+
+def convert_video(src, key, max_seconds, protocols="file", sound=False):
+    """Convert src (a file path, or an HLS/MP4 URL) into media/<hash>.mp4 + .jpg. Returns the file name.
+    sound=True keeps the first audio track, levelled; otherwise the video is silent."""
     pw = ["-protocol_whitelist", protocols]
     info = ffprobe(src, pw)
     st = video_stream(info)
@@ -243,7 +259,11 @@ def convert_video(src, key, max_seconds, protocols="file"):
     out, poster = MEDIA_DIR / (name + ".mp4"), MEDIA_DIR / (name + ".jpg")
     tmp = MEDIA_DIR / (name + ".part.mp4")
     cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *pw, "-i", src,
-           "-t", str(max_seconds), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]
+           "-t", str(max_seconds), "-map", "0:v:0", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]
+    if sound and any(x.get("codec_type") == "audio" for x in info.get("streams", [])):
+        cmd += ["-map", "0:a:0", "-af", LOUDNORM + ",aresample=48000", "-c:a", "aac", "-b:a", "128k", "-ac", "2"]
+    else:
+        cmd += ["-an"]
     if can_copy_video(st):
         cmd += ["-c:v", "copy"]
     else:
@@ -267,6 +287,63 @@ def convert_video(src, key, max_seconds, protocols="file"):
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
+    return out.name
+
+
+WAVE_W, WAVE_H, WAVE_BARS, WAVE_FPS = 960, 320, 80, 20   # 20 fps: GIF frame times are exact, so it stays in step
+
+
+def waveform_gif_filter(duration, accent):
+    """ffmpeg filter graph: bar waveform that fills with the accent colour from left to right over `duration`."""
+    W, H, B, R, D = WAVE_W, WAVE_H, WAVE_BARS, WAVE_FPS, max(0.5, duration)
+    acc = "0x" + accent.lstrip("#") if re.match(r"^#[0-9a-fA-F]{6}$", accent or "") else "0xff5a1f"
+    bg, dim, step = "0x111111", "0x3d3b38", W // B
+    grid = f"drawgrid=w={step}:h=ih+1:t={max(1, step // 3)}:c={bg}@1"
+    still = lambda col: f"showwavespic=s={B}x{H}:colors={col}:scale=sqrt,scale={W}:{H}:flags=neighbor"  # noqa: E731
+    loop = f"loop=loop=-1:size=1,fps={R},trim=duration={D:.3f},setpts=PTS-STARTPTS"
+    return ";".join([
+        "[0:a]aformat=channel_layouts=mono,asplit[a1][a2]",
+        f"[a1]{still(acc)}[litw]", f"[a2]{still(dim)}[dimw]",
+        f"color=c={bg}:s={W}x{H}:d=1,format=rgba,split[bg1][bg2]",
+        f"[bg1][litw]overlay,{grid},split[litpic][litpal]",
+        f"[bg2][dimw]overlay,{grid},split[dimpic][dimpal]",
+        f"[litpic]{loop},format=rgba[lit]", f"[dimpic]{loop}[base]",
+        f"color=c=black:s={W}x{H}:r={R}:d={D:.3f}[mb]", f"color=c=white:s={W}x{H}:r={R}:d={D:.3f}[mw]",
+        f"[mb][mw]overlay=x='-W+W*t/{D:.3f}':shortest=1,format=gray[mask]",
+        "[lit][mask]alphamerge[litm]", "[base][litm]overlay=shortest=1[anim]",
+        "[litpal][dimpal]hstack,palettegen=max_colors=16:reserve_transparent=0[pal]",
+        "[anim][pal]paletteuse=dither=none[out]",
+    ])
+
+
+def convert_audio(src, key, max_seconds, accent="#ff5a1f"):
+    """A voice message: keep only the sound (never the picture, if it was filmed), levelled, as media/<hash>.m4a,
+    plus media/<hash>.gif, the animated waveform shown with it. Returns the .m4a name."""
+    info = ffprobe(src)
+    if not any(x.get("codec_type") == "audio" for x in info.get("streams", [])):
+        raise ValueError("no sound in that recording")
+    name = hashlib.sha1(key.encode()).hexdigest()[:24]
+    out, gif = MEDIA_DIR / (name + ".m4a"), MEDIA_DIR / (name + ".gif")
+    tmp, tmpgif = MEDIA_DIR / (name + ".part.m4a"), MEDIA_DIR / (name + ".part.gif")
+    try:
+        subprocess.run([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file",
+                        "-i", src, "-t", str(max_seconds), "-map", "0:a:0", "-vn", "-sn", "-dn",
+                        "-map_metadata", "-1", "-map_chapters", "-1", "-af", LOUDNORM + ",aresample=48000",
+                        "-ac", "1", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", "-f", "mp4", str(tmp)],
+                       capture_output=True, timeout=600, check=True, preexec_fn=nice)
+        dur = float(ffprobe(str(tmp)).get("format", {}).get("duration") or 0)
+        if dur < 0.3:
+            raise ValueError("the recording is empty")
+        subprocess.run([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(tmp),
+                        "-filter_complex", waveform_gif_filter(dur, accent), "-map", "[out]", "-loop", "0",
+                        "-f", "gif", str(tmpgif)], capture_output=True, timeout=600, check=True, preexec_fn=nice)
+        tmpgif.replace(gif)
+        tmp.replace(out)
+    except subprocess.CalledProcessError as e:
+        raise ValueError((e.stderr or b"").decode(errors="replace").strip()[-300:] or "ffmpeg failed") from None
+    finally:
+        tmp.unlink(missing_ok=True)
+        tmpgif.unlink(missing_ok=True)
     return out.name
 
 
@@ -298,21 +375,21 @@ def hls_best_variant(playlist_url, max_long_side=VIDEO_COPY_LONG_SIDE):
     return best or playlist_url   # not a master playlist: use it as it is
 
 
-def fetch_video(item, key, max_seconds):
+def fetch_video(item, key, max_seconds, sound=False):
     """Download a source's video and convert it. Returns the media file name, or None to fall back."""
     if item.get("video_hls"):
         host = urllib.parse.urlsplit(item["video_hls"]).hostname or ""
         if not (host == "bsky.app" or host.endswith(".bsky.app")):
             return None
         url = hls_best_variant(item["video_hls"])
-        return video_job(convert_video, url, key, max_seconds, "https,tls,tcp,crypto,hls,file")
+        return video_job(convert_video, url, key, max_seconds, "https,tls,tcp,crypto,hls,file", sound)
     raw, _ = http_request(item["media_url"], headers={"Accept": "*/*"}, timeout=60, max_bytes=MAX_MEDIA_BYTES)
     if sniff_media(raw[:16])[1] != "video":
         return None
     with tempfile.NamedTemporaryFile(dir=DATA_DIR, suffix=".download") as f:
         f.write(raw)
         f.flush()
-        return video_job(convert_video, f.name, key, max_seconds)
+        return video_job(convert_video, f.name, key, max_seconds, "file", sound)
 
 
 def log(msg):
@@ -381,11 +458,11 @@ def public_post(r):
         media = "/media/" + r["media_local"]
     elif r["media_url"]:
         media = r["media_url"]
-    poster = None
-    if r["media_local"] and r["media_type"] == "video":
-        jpg = r["media_local"].rsplit(".", 1)[0] + ".jpg"
-        if (MEDIA_DIR / jpg).is_file():
-            poster = "/media/" + jpg
+    poster = None   # video: still frame (.jpg); voice message: animated waveform (.gif)
+    if r["media_local"] and r["media_type"] in ("video", "audio"):
+        still = r["media_local"].rsplit(".", 1)[0] + (".jpg" if r["media_type"] == "video" else ".gif")
+        if (MEDIA_DIR / still).is_file():
+            poster = "/media/" + still
     return {
         "id": r["id"], "source": r["source"],
         "author_name": r["author_name"] or "", "author_handle": r["author_handle"] or "",
@@ -448,7 +525,8 @@ def ingest(item, settings, fetch_media=True):
     elif fetch_media and status != "rejected" and video_tools() and (item.get("video_hls") or (
             item.get("media_url") and media_type == "video")):
         try:
-            media_local = fetch_video(item, pid, max_video_seconds(settings))
+            media_local = fetch_video(item, pid, max_video_seconds(settings),
+                                      bool(settings["sources"]["submit"].get("video_sound", True)))
             if media_local:
                 media_type = "video"
         except Exception as e:  # noqa: BLE001 - fall back to the still image / remote file below
@@ -481,6 +559,13 @@ def ingest(item, settings, fetch_media=True):
 # ---------------------------------------------------------------- sources
 
 SOURCE_STATUS = {}  # name -> {"last_run", "ok", "message", "new"}
+
+
+def max_audio_seconds(settings):
+    try:
+        return max(5, min(180, int(settings["sources"]["submit"].get("max_audio_seconds") or 60)))
+    except (TypeError, ValueError):
+        return 60
 
 
 def max_video_seconds(settings):
@@ -685,16 +770,27 @@ def videos_open(s):
     return bool(sub.get("enabled") and sub.get("video", True) and video_tools())
 
 
-def process_uploaded_video(path, item):
-    """Background: convert a guest's video, then put the post in Pending. The upload file is always removed."""
+def audio_open(s):
+    sub = s["sources"]["submit"]
+    return bool(sub.get("enabled") and sub.get("audio", True) and video_tools())
+
+
+def process_upload(path, item):
+    """Background: convert a guest's video or voice message, then put the post in Pending.
+    The uploaded file is always removed."""
     pid = "submit:" + item["source_id"]
     try:
         settings = get_settings()
-        item["media_local"] = video_job(convert_video, str(path), pid, max_video_seconds(settings))
+        sub = settings["sources"]["submit"]
+        if item["media_type"] == "audio":
+            item["media_local"] = video_job(convert_audio, str(path), pid, max_audio_seconds(settings), settings["accent"])
+        else:
+            item["media_local"] = video_job(convert_video, str(path), pid, max_video_seconds(settings), "file",
+                                            bool(sub.get("video_sound", True)))
         ingest(item, settings, fetch_media=False)
-        log(f"video upload ready for moderation ({pid})")
+        log(f"{'voice message' if item['media_type'] == 'audio' else 'video'} ready for moderation ({pid})")
     except Exception as e:  # noqa: BLE001
-        log(f"video upload {pid} could not be converted: {e}")
+        log(f"upload {pid} could not be converted: {e}")
     finally:
         Path(path).unlink(missing_ok=True)
 
@@ -718,7 +814,7 @@ def screens_payload():
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
     ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif",
-    ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".ico": "image/x-icon", ".json": "application/json",
+    ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".m4a": "audio/mp4", ".ico": "image/x-icon", ".json": "application/json",
 }
 
 
@@ -831,6 +927,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_submit()
         if key == ("POST", "/api/submit-video"):
             return self.api_submit_video()
+        if key == ("GET", "/api/listen"):
+            return self.api_listen()
         if key == ("GET", "/api/admin/posts"):
             return self.api_admin_posts(qs)
         if key == ("GET", "/api/admin/screens"):
@@ -867,6 +965,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg["hashtag"] = clean_tag(cfg["hashtag"])
         cfg["submit_enabled"] = bool(s["sources"]["submit"].get("enabled"))
         cfg["video_enabled"] = videos_open(s)
+        cfg["audio_enabled"] = audio_open(s)
         cfg["networks"] = [label for key, label in (("instagram", "Instagram"), ("bluesky", "Bluesky"), ("mastodon", "Mastodon"))
                            if s["sources"][key].get("enabled")]
         posts = []
@@ -890,7 +989,7 @@ class Handler(BaseHTTPRequestHandler):
         prev = SCREENS.get(key, {})
         SCREENS[key] = {
             "name": name, "ip": ip,
-            "layout": (h.get("X-Screen-Layout") or "")[:12],
+            "layout": (h.get("X-Screen-Layout") or "")[:24],
             "size": (h.get("X-Screen-Size") or "")[:20],
             "showing": (showing["author_handle"] or showing["author_name"] or "a post") if showing else
                        ("title card (wall hidden)" if not posts and get_settings()["paused"] else "waiting for posts" if not posts else ""),
@@ -906,6 +1005,8 @@ class Handler(BaseHTTPRequestHandler):
             "submit_enabled": bool(s["sources"]["submit"].get("enabled")),
             "video_enabled": videos_open(s),
             "max_video_seconds": max_video_seconds(s),
+            "audio_enabled": audio_open(s),
+            "max_audio_seconds": max_audio_seconds(s),
             "max_video_mb": MAX_VIDEO_UPLOAD_BYTES // (1024 * 1024),
         }})
 
@@ -948,10 +1049,14 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": True})
 
     def api_submit_video(self):
-        """The phone sends the video file itself as the body (no JSON), with the words in X-Post-* headers."""
+        """The phone sends the file itself as the body (no JSON), with the words in X-Post-* headers.
+        X-Post-Kind: video (default) or audio (a voice message: only the sound is kept)."""
         s = get_settings()
-        if not videos_open(s):
+        kind = "audio" if (self.headers.get("X-Post-Kind") or "").lower() == "audio" else "video"
+        if kind == "video" and not videos_open(s):
             raise ApiError(403, "Video uploads are closed right now")
+        if kind == "audio" and not audio_open(s):
+            raise ApiError(403, "Voice messages are closed right now")
         ip = self.client_ip()
         hits = [t for t in SUBMIT_HITS.get(ip, []) if time.time() - t < 600]
         if len(hits) >= 6:
@@ -961,9 +1066,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             n = 0
         if n <= 0:
-            raise ApiError(411, "No video received")
+            raise ApiError(411, "Nothing was received")
         if n > MAX_VIDEO_UPLOAD_BYTES:
-            raise ApiError(413, f"That video is too big (over {MAX_VIDEO_UPLOAD_BYTES // 1048576} MB). Try a shorter clip.")
+            raise ApiError(413, f"That file is too big (over {MAX_VIDEO_UPLOAD_BYTES // 1048576} MB). Try a shorter one.")
         hdr = lambda k, lim: urllib.parse.unquote(self.headers.get(k) or "").strip()[:lim]  # noqa: E731
         name, handle, text = hdr("X-Post-Name", 60), hdr("X-Post-Handle", 60), hdr("X-Post-Text", 500)
         if handle and not handle.startswith("@"):
@@ -982,16 +1087,32 @@ class Handler(BaseHTTPRequestHandler):
                     f.write(chunk)
                     left -= len(chunk)
             with open(path, "rb") as f:
-                if sniff_media(f.read(16))[1] != "video":
-                    raise ApiError(400, "Please choose a video (MP4 or MOV)")
+                head = f.read(16)
+            if kind == "video" and sniff_media(head)[1] != "video":
+                raise ApiError(400, "Please choose a video (MP4 or MOV)")
+            if kind == "audio" and sniff_media(head)[1] != "video" and not sniff_audio(head):
+                raise ApiError(400, "That recording couldn't be read. Try recording it again.")
         except BaseException:
             path.unlink(missing_ok=True)
             raise
         SUBMIT_HITS[ip] = hits + [time.time()]
         item = {"source": "submit", "source_id": source_id, "author_name": name, "author_handle": handle,
-                "text": text, "media_type": "video", "media_count": 1, "created_at": now_iso()}
-        threading.Thread(target=process_uploaded_video, args=(path, item), daemon=True).start()
+                "text": text, "media_type": kind, "media_count": 1, "created_at": now_iso()}
+        threading.Thread(target=process_upload, args=(path, item), daemon=True).start()
         return self.send_json({"ok": True, "processing": True}, 202)
+
+    def api_listen(self):
+        """Approved voice messages, for the headphone listening station. Hidden along with the wall."""
+        s = get_settings()
+        cfg = {"title": s["title"], "hashtag": clean_tag(s["hashtag"]), "accent": s["accent"], "paused": s["paused"],
+               "pause_message": s["pause_message"]}
+        posts = []
+        if not s["paused"]:
+            with DB_LOCK:
+                rows = DB.execute("SELECT * FROM posts WHERE status='approved' AND media_type='audio' "
+                                  "AND media_local IS NOT NULL ORDER BY pinned DESC, created_at DESC LIMIT 300").fetchall()
+            posts = [public_post(r) for r in rows]
+        return self.send_json({"config": cfg, "posts": posts}, etag=True)
 
     # ---- admin API
     def api_admin_posts(self, qs):
@@ -1102,13 +1223,15 @@ class Handler(BaseHTTPRequestHandler):
                     continue  # blank secret field means "keep the saved one"
                 if (src, f) in SECRET_FIELDS and v == "__clear__":
                     v = ""
-                if f in ("enabled", "video"):
+                if f in ("enabled", "video", "video_sound", "audio"):
                     v = bool(v)
-                elif f == "max_video_seconds":
+                elif f in ("max_video_seconds", "max_audio_seconds"):
+                    lo, hi = (3, 60) if f == "max_video_seconds" else (5, 180)
                     try:
-                        v = max(3, min(60, int(v)))
+                        v = max(lo, min(hi, int(v)))
                     except (TypeError, ValueError):
-                        raise ApiError(400, "Longest video must be a number of seconds (3 to 60)") from None
+                        what = "video" if f == "max_video_seconds" else "voice message"
+                        raise ApiError(400, f"Longest {what} must be a number of seconds ({lo} to {hi})") from None
                 else:
                     v = str(v).strip()
                 cur["sources"][src][f] = v
@@ -1121,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
     def route_static(self, path):
         if path in ("/", ""):
             return self.redirect("/display/")
-        if path in ("/admin", "/display", "/submit"):
+        if path in ("/admin", "/display", "/submit", "/listen"):
             return self.redirect(path + "/")
         if path.startswith("/admin/") or self.serve_static:
             if path.startswith("/media/"):

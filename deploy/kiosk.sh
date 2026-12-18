@@ -4,6 +4,8 @@
 #   SCREEN_NAME=Projector ./kiosk.sh             name shown in the admin "Screens" list
 #   LAYOUT=portrait ./kiosk.sh                   force the 1080x1920 layout
 #   WALL_SERVER=10.42.0.1 ./kiosk.sh             show the wall served by the server Pi
+#   SOUND=1 ./kiosk.sh                           this screen has speakers: play voice messages and video sound
+#   PAGE=listen ./kiosk.sh                       the headphone listening station instead of the wall
 # setup-display.sh writes these settings to /etc/gradwall-display.env, which is read here.
 [ -f /etc/gradwall-display.env ] && . /etc/gradwall-display.env
 SERVER="${WALL_SERVER:-localhost}"
@@ -11,7 +13,12 @@ QUERY=""
 urlenc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$1" 2>/dev/null || printf '%s' "$1" | sed 's/ /%20/g; s/&/%26/g'; }
 [ -n "${SCREEN_NAME:-}" ] && QUERY="name=$(urlenc "$SCREEN_NAME")"
 [ -n "${LAYOUT:-}" ] && QUERY="${QUERY:+$QUERY&}layout=$LAYOUT"
-URL="http://$SERVER/display/${QUERY:+?$QUERY}"
+[ "${SOUND:-0}" = 1 ] && QUERY="${QUERY:+$QUERY&}sound=1"
+if [ "${PAGE:-display}" = listen ]; then
+  URL="http://$SERVER/listen/"
+else
+  URL="http://$SERVER/display/${QUERY:+?$QUERY}"
+fi
 BROWSER="$(command -v chromium || command -v chromium-browser)"
 [ -z "$BROWSER" ] && { echo "Chromium not found. Install it: sudo apt install chromium"; exit 1; }
 

@@ -5,6 +5,15 @@
   const params = new URLSearchParams(location.search);
   const forced = params.get("layout");
   const screenName = (params.get("name") || "").slice(0, 40);
+  // ?sound=1 on screens with speakers: voice messages and video sound play there. Elsewhere the wall is silent.
+  const SOUND = params.get("sound") === "1";
+  const fmtTime = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "";
+  const shareWhat = () => {
+    const k = ["photo"];
+    if (cfg && cfg.video_enabled) k.push("video");
+    if (cfg && cfg.audio_enabled) k.push("voice message");
+    return k.length > 1 ? k.slice(0, -1).join(", ") + " or " + k[k.length - 1] : k[0];
+  };
   const POLL_MS = 5000;
   const CACHE_KEY = "gradwall:wall";
 
@@ -100,11 +109,11 @@
     const tag = el("b", null, "#" + cfg.hashtag);
     if (showQr && guestWifi) {
       // QR joins the sealed-off upload Wi-Fi; the phone then opens the upload page by itself.
-      $("how1").textContent = `Scan to put your ${cfg.video_enabled ? "photo or video" : "photo"} on this wall`;
+      $("how1").textContent = `Scan to put your ${shareWhat()} on this wall`;
       how2.append("Joins our upload Wi\u2011Fi, ", el("b", null, guestWifi), ", and the upload page opens by itself. ");
       if (nets.length) how2.append("Or post with ", tag, " on " + listJoin(nets) + ".");
     } else if (showQr) {
-      $("how1").textContent = `Scan to put your ${cfg.video_enabled ? "photo or video" : "photo"} on this wall`;
+      $("how1").textContent = `Scan to put your ${shareWhat()} on this wall`;
       if (nets.length) how2.append("Or post with ", tag, " on " + listJoin(nets) + ". ");
       how2.append("Posts appear after a quick review.");
     } else {
@@ -177,9 +186,30 @@
     return new Promise(resolve => {
       const done = node => { clearTimeout(t); resolve(node); };
       const t = setTimeout(() => done(null), 10000);
+      if (p.media_type === "audio") {
+        // Voice message: the animated waveform GIF, and on sound screens the message itself, started together.
+        const box = el("div", "art voice");
+        const label = el("p", "voice-label"); label.append(el("i"), "Voice message");
+        const img = new Image(); img.className = "wave"; img.alt = "";
+        const len = el("p", "voice-len");
+        const a = new Audio(); a.preload = SOUND ? "auto" : "metadata";
+        box._audio = a; box._img = img;
+        let waiting = p.poster ? 2 : 1;
+        const ready = () => { if (--waiting === 0) done(box); };
+        if (p.poster) {
+          fetch(p.poster).then(r => r.ok ? r.blob() : Promise.reject(new Error("gif"))).then(b => {
+            box._gif = b; img.onload = ready; img.onerror = () => done(null); img.src = URL.createObjectURL(b);
+          }).catch(() => done(null));
+        }
+        a.addEventListener(SOUND ? "canplay" : "loadedmetadata", () => { len.textContent = fmtTime(a.duration); ready(); }, { once: true });
+        a.onerror = () => done(null);
+        a.src = p.media;
+        box.append(label, img, len);
+        return;
+      }
       if (p.media_type === "video") {
         const v = el("video", "art");
-        Object.assign(v, { muted: true, loop: true, autoplay: true, playsInline: true, preload: "auto" });
+        Object.assign(v, { muted: true, loop: !SOUND, autoplay: true, playsInline: true, preload: "auto" });
         if (p.poster) v.poster = p.poster;
         v.oncanplay = () => done(v);
         v.onerror = () => done(null);
@@ -202,7 +232,7 @@
         const s = el("div", "slide media");
         const frame = el("div", "frame");
         const bd = el("div", "backdrop");
-        const still = p.media_type === "video" ? p.poster : p.media;
+        const still = p.media_type === "video" ? p.poster : p.media_type === "audio" ? null : p.media;
         bd.style.backgroundImage = still ? `url("${still.replace(/"/g, "%22")}")` : "none";
         frame.append(bd, media);
         const cap = el("div", "cap");
@@ -235,7 +265,7 @@
     const s = el("div", "slide empty");
     const big = el("p", "empty-big");
     big.append("Your post", el("br"), "could be ", el("em", null, "here"));
-    s.append(big, el("p", "empty-small", `Share a ${cfg && cfg.video_enabled ? "photo or video" : "photo"} with #${cfg ? cfg.hashtag : ""} and it will appear on this wall after a quick review.`));
+    s.append(big, el("p", "empty-small", `Share a ${shareWhat()} with #${cfg ? cfg.hashtag : ""} and it will appear on this wall after a quick review.`));
     return s;
   }
 
@@ -249,6 +279,7 @@
     hero.insertBefore(slide, wipe);
     if (currentSlide && currentSlide !== slide) {
       currentSlide.querySelectorAll("video").forEach(v => v.pause());
+      currentSlide.querySelectorAll(".voice").forEach(stopVoice);
       currentSlide.remove();
     }
     currentSlide = slide;
@@ -287,12 +318,42 @@
       let ms = Math.max(3, cfg.rotate_seconds || 9) * 1000;
       const vid = slide.querySelector("video");
       if (vid && isFinite(vid.duration)) ms = Math.max(ms, Math.min(vid.duration * 1000, 30000));
+      if (vid && SOUND) {
+        // Sound screens: start the clip from the top with its sound, once.
+        vid.currentTime = 0; vid.muted = false;
+        vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+      }
+      const voice = slide.querySelector(".voice");
+      if (voice) ms = await startVoice(voice, ms);
       const bar = slide.querySelector(".progress i");
       if (bar) bar.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: ms, easing: "linear", fill: "forwards" });
       timer = setTimeout(advance, ms);
     } finally {
       busy = false;
     }
+  }
+
+  // Restart the waveform GIF from the blob (a new URL starts its animation at frame 0) and, on sound screens,
+  // play the message at the same moment. The GIF runs at an exact 20 fps, so the fill stays with the voice.
+  async function startVoice(box, ms) {
+    const a = box._audio, img = box._img;
+    if (box._gif) {
+      const old = img.src;
+      img.src = URL.createObjectURL(box._gif);
+      URL.revokeObjectURL(old);
+    }
+    if (!SOUND) return ms;
+    try {
+      a.currentTime = 0;
+      await a.play();
+      return Math.min(Math.max(a.duration * 1000 + 1200, 3000), 185000);
+    } catch (_) {
+      return ms;  // the browser refused to play sound: show it silently
+    }
+  }
+  function stopVoice(box) {
+    box._audio.pause(); box._audio.removeAttribute("src"); box._audio.load();
+    if (box._img.src.startsWith("blob:")) URL.revokeObjectURL(box._img.src);
   }
 
   // ------------------------------------------------------------ thumbs + ticker
@@ -314,6 +375,10 @@
         t = el("div", "thumb");
         const img = new Image(); img.src = p.media_type === "image" ? p.media : p.poster; img.alt = ""; img.onerror = () => img.remove();
         t.append(img);
+      } else if (p.media && p.media_type === "audio") {
+        t = el("div", "thumb t-voice");
+        if (p.poster) { const img = new Image(); img.src = p.poster; img.alt = ""; t.append(img); }
+        t.append(el("span", null, "Voice"));
       } else if (p.media && p.media_type === "video") {
         t = el("div", "thumb");
         const v = el("video"); Object.assign(v, { muted: true, preload: "metadata", src: p.media + "#t=0.5" });
@@ -404,7 +469,7 @@
         cache: "no-cache",
         headers: {
           "X-Screen-Name": screenName,
-          "X-Screen-Layout": isPortrait() ? "portrait" : "landscape",
+          "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : ""),
           "X-Screen-Size": `${screen.width}x${screen.height}`,
           "X-Screen-Showing": current || "",
         },

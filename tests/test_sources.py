@@ -111,6 +111,20 @@ class T(unittest.TestCase):
         self.assertEqual(saved, ["https://v/t.jpg"])
         self.assertFalse(app.videos_open(settings))   # upload page offers photos only
 
+    def test_sniff_audio(self):
+        self.assertEqual(app.sniff_audio(b"ID3\x04\x00" + b"\x00" * 11), "audio")               # MP3
+        self.assertEqual(app.sniff_audio(b"RIFF\x00\x00\x00\x00WAVEfmt "), "audio")             # WAV
+        self.assertEqual(app.sniff_audio(b"OggS\x00\x02" + b"\x00" * 10), "audio")
+        self.assertEqual(app.sniff_audio(b"#!AMR\n" + b"\x00" * 10), "audio")                    # Android recorder
+        self.assertIsNone(app.sniff_audio(b"<html><body>hi</b"))
+        self.assertIsNone(app.sniff_audio(b"\xff"))
+
+    def test_waveform_filter_uses_accent(self):
+        f = app.waveform_gif_filter(12.5, "#1D3CFF")
+        self.assertIn("colors=0x1D3CFF", f)
+        self.assertIn("t/12.500", f)                     # fills over exactly the message's length
+        self.assertIn("colors=0xff5a1f", app.waveform_gif_filter(3, "not-a-colour"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

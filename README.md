@@ -7,6 +7,7 @@ A live, moderated "living billboard" for the graphic design grad show. It runs o
 | **The wall** | `http://<pi>/display/` | The projector (1920×1080) or the portrait slide screen (1080×1920) |
 | **Moderation** | `http://<pi>/admin/` | Staff. Password protected. Approve, reject or pin posts, and change settings |
 | **Phone upload** | `http://<pi>/submit/` | Guests who scan the QR code on the wall |
+| **Listening station** | `http://<pi>/listen/` | A screen with headphones where guests hear the voice messages (optional) |
 
 **Nothing appears on the wall until a person approves it.**
 
@@ -14,10 +15,11 @@ A live, moderated "living billboard" for the graphic design grad show. It runs o
  Instagram ┐
  Bluesky   ├─► Python backend ──► Pending ──(moderator approves)──► Wall
  Mastodon  │   (polls the hashtag,    ▲
- QR upload ┘    saves photos/videos)  admin page
+ QR upload ┘    saves photos, videos   admin page
+                and voice messages)
 ```
 
-- **No internet needed during the show** for the wall itself. Fonts, the QR library and every approved photo and video are stored on the Pi. If the venue internet drops, the wall keeps playing; only new social posts pause.
+- **No internet needed during the show** for the wall itself. Fonts, the QR library and every approved photo, video and voice message are stored on the Pi. If the venue internet drops, the wall keeps playing; only new social posts pause.
 - **No extra software** beyond `nginx` and the `python3` that ships with Raspberry Pi OS. No pip, no Node, no database server (it uses SQLite).
 
 ---
@@ -184,16 +186,28 @@ Then reboot it with `sudo reboot`. The script:
 
 Each screen's settings are in `/etc/gradwall-display.env` if you need to change them later.
 
+**Sound.** Screens play silently unless you add `--sound`. Give sound to **one screen per space** (usually the projector, with speakers plugged in), so two screens never talk over each other:
+
+```bash
+sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passphrase' --name "Projector" --sound
+```
+
+**Listening station.** `--page listen` makes a screen open the listening station instead of the wall: a touch screen (or a screen with a mouse) and headphones in a quiet corner, where guests tap a voice message to hear it.
+
+```bash
+sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passphrase' --name "Listening station" --page listen
+```
+
 **Rotate vertical screens in the OS first.** Mount the screen in portrait, then rotate the output (Screen Configuration › Orientation) so the desktop is 1080×1920. The wall then lays itself out for portrait. If a screen can't be rotated and you'll be rotating the picture another way, `--layout portrait` forces the portrait design.
 
-**Smart TVs or signage players** can also show the wall: join them to the show Wi-Fi and open `http://gradshow.internal/display/?name=Lobby%20TV` (add `&layout=portrait` if needed). If one can't find that name (some TVs ignore the network's DNS), use `http://10.42.0.1/display/...` instead.
+**Smart TVs or signage players** can also show the wall: join them to the show Wi-Fi and open `http://gradshow.internal/display/?name=Lobby%20TV` (add `&layout=portrait` if needed, and `&sound=1` for sound). If one can't find that name (some TVs ignore the network's DNS), use `http://10.42.0.1/display/...` instead.
 
 ### C. Walk test (do this at the venue, with the crowd's path in mind)
 
 1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
 2. On the admin laptop, join the show Wi-Fi and open `http://gradshow.internal/admin/`. Type the `http://` the first time, or the browser may treat it as a search, then bookmark it. The **Screens** button at the top should say "3 screens live". Click it to see each screen, what it's showing right now, and its address.
 3. Unplug one screen's power. Within 20 seconds the Screens button turns red and names it. Plug it back in: it rejoins and reappears by itself.
-4. With a phone, join the upload Wi-Fi from the wall's QR code and send a photo **and a short video** from the far corners of the room. Both should land in Pending (the video after a short "Getting a video ready" note in the admin page).
+4. With a phone, join the upload Wi-Fi from the wall's QR code and send a photo, **a short video and a voice message** from the far corners of the room. All three should land in Pending (the video and voice message after a short "Getting … ready" note in the admin page). If you have a sound screen, approve the voice message and check it plays there at a sensible volume.
 
 ### D. Settings for the show
 
@@ -217,13 +231,14 @@ To change the moderator password, edit `/etc/gradwall.env`, then run `sudo syste
 
 ## 4. The screens
 
-The wall picks its layout from the screen shape. To force one, add `?layout=portrait` or `?layout=landscape` to the address; `?name=...` sets the name shown under Screens, and `?cursor=1` keeps the mouse pointer visible for testing. Each wall keeps a copy of the latest posts, so it shows content immediately after a reboot. It uses the server's clock for "5 min ago", so screen Pis without internet still show the right times.
+The wall picks its layout from the screen shape. To force one, add `?layout=portrait` or `?layout=landscape` to the address; `?name=...` sets the name shown under Screens, `?sound=1` turns sound on (section 3, B), and `?cursor=1` keeps the mouse pointer visible for testing. Each wall keeps a copy of the latest posts, so it shows content immediately after a reboot. It uses the server's clock for "5 min ago", so screen Pis without internet still show the right times.
 
 ### What the wall does
 
 - Shows one post large at a time (default 9 seconds; change "Seconds per post"), with an accent-colour wipe between posts.
 - Photos and videos are never cropped: tall and wide artwork fits completely, on a blurred version of itself.
-- Videos play muted for their full length (up to 30 seconds), then the wall moves on.
+- Videos play for their full length (up to 30 seconds), then the wall moves on. On a sound screen they play with sound, once; on the others, muted.
+- **Voice messages** appear as a slide with an animated waveform in the accent colour, the guest's words and name. On a sound screen the message plays, the waveform fills in time with it, and the wall moves on when it ends (up to 3 minutes). On silent screens the waveform plays for the normal slide time.
 - Text-only posts become full-bleed typographic posters, sized to fit.
 - **New approved posts jump the queue** and carry a "Just posted" badge.
 - **Pinned** posts come round about every fourth slide.
@@ -237,6 +252,7 @@ Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password
 
 - **Pending** is the queue, oldest first. It refreshes by itself, and the tab title shows the count, e.g. "(3) Moderation".
 - **Flagged** holds pending posts that contain a flag word, were marked sensitive by the author, or carry a Bluesky content label.
+- **Listen before approving.** Voice message cards show their waveform and a **● Voice** badge, and videos a **▶ Video** badge. Open the card (or press `Space`) to play it with sound. Use headphones on the admin laptop.
 - **Keyboard**: `J`/`K` to move, `A` approve, `R` reject, `U` back to pending, `P` pin, `Space` view large, `X` select. Press `?` for the full list.
 - Every action has an **Undo** in the pop-up at the bottom.
 - **Select all** plus "Approve selected" or "Reject selected" for bulk actions.
@@ -294,7 +310,29 @@ For a guest: tap **Add a photo or video**, pick a clip, and send. A progress bar
 
 **How long conversion takes:** videos already in H.264 up to 1080p (most Android phones, Mastodon, Instagram, and iPhones set to *Most Compatible*) are only trimmed, which takes about a second even on a Pi 2. Other videos are converted to 720p, one at a time. On a Pi 4 or 5 that takes seconds. **On a Pi 2 it can take a few minutes per iPhone clip** (an estimate: time one from your own phone before the show). Setting **Longest video** to 10 seconds roughly halves it, or ask guests with iPhones to set *Settings › Camera › Formats* to *Most Compatible*.
 
+**Sound:** videos keep their sound (levelled to an even volume), which plays on sound screens only. Untick **Keep the sound in videos** to remove it from new videos.
+
 To turn videos off, untick **Allow videos** in Settings. The upload page then offers photos only. If `ffmpeg` is missing, videos switch off by themselves and Settings says so.
+
+### Voice messages
+
+Guests can leave a voice message of up to a minute (**Longest voice message**, Settings › Upload page).
+
+**Recording:** phones won't let a web page use the microphone over plain `http://`, so the upload page hands recording to the phone itself. The guest taps **Leave a voice message**:
+
+- **Android** opens its sound recorder. The guest records, then taps done.
+- **iPhone** has no recorder it can open this way, so it opens the front camera in video mode. The guest records a short clip; **only the sound is kept**, never the picture, and the page says so.
+- **Or choose a recording you already have** accepts any sound file or video from their phone (for example from Voice Memos, after saving it to Files).
+
+They can play it back before sending.
+
+**What the Pi does:** like videos, each message is converted with `ffmpeg` before it reaches Pending: the picture and location are removed, it's trimmed to the longest length, the volume is levelled so quiet and loud messages sound alike, and it's saved as a small `.m4a` file. A recording with no sound in it is turned away.
+
+**The waveform:** the Pi also draws each message's waveform as an animated GIF (960×320, about 20 KB) in the accent colour. Grey bars fill with colour from left to right in step with the sound, so even on silent screens you can see someone said something. The GIF is drawn once, when the message arrives, so **set the accent colour before the show**; changing it later only affects new messages. A Pi 2 takes a few seconds per message.
+
+**Where they're heard:** on a sound screen (`--sound`, section 3, B) and at the listening station (`/listen/`). The listening station shows every approved voice message as a waveform card, newest first; tap one to play, tap again to stop. **Play the next one** plays them in a row. It updates by itself, and a message taken off the wall stops and disappears there too.
+
+To turn voice messages off, untick **Allow voice messages** in Settings.
 
 ### Bluesky, Mastodon and Instagram
 
@@ -320,12 +358,12 @@ Instagram is the hard one. Meta must approve the app for *Instagram Public Conte
 ## 8. Safety and privacy
 
 - The moderation page and every moderation API call require the password. The wall and upload page are public on the local network only.
-- Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4, MOV and WebM are accepted, and every video is re-saved by `ffmpeg` without sound or location before anyone sees it.
+- Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4, MOV and WebM pictures and videos, and common sound recordings (M4A, MP3, WAV, Ogg, FLAC, AMR) are accepted. Every video and voice message is re-saved by `ffmpeg` without location or other hidden details before anyone sees or hears it.
 - Guests' photos lose their location too: the upload page redraws them before sending.
 - Guest text is always shown as plain text, never as HTML.
-- The Pi keeps only what guests type in, and the post text, name, photo or video from the social networks.
+- The Pi keeps only what guests type in, and the post text, name, photo or video from the social networks. Voice messages are recordings of people's voices: delete them after the show unless guests agreed to more.
 
-**After the show**: back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos and videos). To wipe and start fresh:
+**After the show**: back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos, videos and voice messages). To wipe and start fresh:
 
 ```bash
 sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p /opt/gradwall/data/media && sudo chown -R gradwall:gradwall /opt/gradwall/data && sudo systemctl start gradwall
@@ -341,6 +379,9 @@ sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p 
 | Server Pi has no internet after switching to the access point | Its Ethernet port now goes to the access point. Use a USB-Ethernet adapter, USB tethering, or `--uplink-ssid` (section 3, A2). |
 | Guests can't choose a video | Check **Allow videos** in Settings. If Settings says ffmpeg isn't installed: `sudo apt install ffmpeg`, then `sudo systemctl restart gradwall` (Docker: rebuild with `docker/setup-pi.sh`). |
 | A video was uploaded but never reached Pending | It couldn't be converted (for example, the file was damaged). The reason is in `sudo journalctl -u gradwall -n 50` (Docker: `sudo docker logs gradwall`). |
+| No sound from the wall | Only screens set up with `--sound` (or `?sound=1`) play sound. Check the Pi's sound output (right-click the speaker icon on its desktop; HDMI or the headphone jack) and the volume, then reload the wall. |
+| A voice message shows the waveform but stays silent | It's on a silent screen, or the browser blocked autoplay. The kiosk allows it; a browser you opened yourself may not, so click once on the page. |
+| Guests can't record a voice message | Check **Allow voice messages** in Settings. Some phones' browsers can't open the recorder: use **choose a recording you already have**. |
 | No QR code on the wall | Set **QR / upload link** in Settings, and make sure **Show the QR code** and **Upload page** are on. |
 | Phone can't open the upload page | The phone isn't on the show Wi-Fi (it may have fallen back to mobile data or the venue Wi-Fi). Have it join the upload Wi-Fi from the wall's QR code. |
 | A source shows ✕ in Settings | Read the message. "HTTP 401" means a wrong password or token; "Host not found" means the Pi has no internet. |
@@ -355,14 +396,15 @@ sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p 
 server/app.py              backend: API, hashtag polling, SQLite, password check (standard library only)
 web/display/               the wall (HTML/CSS/JS)
 web/admin/                 moderation page
-web/submit/                phone upload page
+web/submit/                phone upload page (photos, videos, voice messages)
+web/listen/                listening station for voice messages
 web/assets/                shared CSS, helpers, fonts, QR generator (qrcode-generator, MIT)
 deploy/nginx-gradwall.conf nginx site
 deploy/gradwall.service    systemd service
 deploy/kiosk.sh            full-screen Chromium launcher (restarts the browser if it closes)
 deploy/setup-ap-network.sh server Pi: both networks through a Wi-Fi access point (recommended)
 deploy/setup-hotspot.sh    server Pi: show Wi-Fi from the Pi itself (small setups, Plan B)
-deploy/setup-display.sh    screen Pi: join the show network, open the wall at boot
+deploy/setup-display.sh    screen Pi: join the show network, open the wall (or listening station) at boot
 deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx site, services, enable-guest.sh
 install.sh                 one-step Pi installer (no Docker)
 Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)

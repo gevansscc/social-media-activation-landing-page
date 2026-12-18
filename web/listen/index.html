@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0c">
+<title>Listening station</title>
+<link rel="stylesheet" href="/assets/base.css">
+<style>
+  html { background: #0c0c0c; color: #f3f1ec; font: 18px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; min-height: 100svh; }
+  [hidden] { display: none !important; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px;
+    padding: 32px 40px 24px; border-bottom: 1px solid #2a2927; position: sticky; top: 0; background: #0c0c0c; z-index: 2; }
+  .eyebrow { margin: 0 0 10px; font: 500 13px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: #8d8a84; }
+  h1 { margin: 0; font-weight: 850; font-stretch: 62%; text-transform: uppercase; font-size: clamp(44px, 7vw, 88px); line-height: .84; }
+  h1 span { color: var(--accent); }
+  .tools { display: flex; align-items: center; gap: 18px; }
+  .hp { font-size: 15px; color: #8d8a84; }
+  .auto { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; cursor: pointer; user-select: none; }
+  .auto input { width: 22px; height: 22px; accent-color: var(--accent); }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 20px; padding: 28px 40px 60px; }
+  .card { position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: #151514;
+    border: 2px solid transparent; cursor: pointer; text-align: left; color: inherit; font: inherit; padding: 0; }
+  .card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .card.playing { border-color: var(--accent); }
+  .wave { position: relative; background: #111; aspect-ratio: 3 / 1; }
+  .wave img, .wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  .body { padding: 16px 18px 18px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; }
+  .play { grid-row: span 2; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; }
+  .play::after { content: ""; margin-left: 4px; border-left: 16px solid var(--on-accent); border-top: 10px solid transparent; border-bottom: 10px solid transparent; }
+  .playing .play::after { margin: 0; width: 16px; height: 16px; border: 0; background: var(--on-accent); border-radius: 2px; }
+  .who { font-weight: 700; font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .len { font: 500 15px/1 var(--mono); color: #8d8a84; }
+  .text { grid-column: 2 / -1; margin: 0; color: #c9c6bf; font-size: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .text:empty { display: none; }
+  .empty { grid-column: 1 / -1; padding: 80px 0; text-align: center; color: #8d8a84; font-size: 22px; }
+  .empty b { display: block; color: #f3f1ec; font-size: 34px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <p class="eyebrow" id="title">Grad Show</p>
+    <h1>Voice messages <span id="tag"></span></h1>
+  </div>
+  <div class="tools">
+    <span class="hp">Put on the headphones, then tap a message.</span>
+    <label class="auto"><input type="checkbox" id="auto" checked> Play the next one</label>
+  </div>
+</header>
+<main id="list" aria-live="polite"></main>
+<script src="/assets/common.js"></script>
+<script>
+(() => {
+  // The listening station: approved voice messages, one at a time, with the waveform GIF filling in time
+  // with the sound (each play restarts the GIF from a fresh blob URL). Idle cards show the GIF's first frame.
+  const { el, setAccent } = GW;
+  const $ = id => document.getElementById(id);
+  const audio = new Audio();
+  const gifs = new Map();          // post id -> Blob of its waveform GIF
+  let posts = [], playing = null, etag = "";
+  const fmt = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "";
+
+  async function gifBlob(p) {
+    if (!gifs.has(p.id)) gifs.set(p.id, fetch(p.poster).then(r => r.blob()));
+    return gifs.get(p.id);
+  }
+
+  // A still of the first frame (all grey), so a page of messages isn't a wall of moving GIFs.
+  async function still(p, box) {
+    const url = URL.createObjectURL(await gifBlob(p));
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext("2d").drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      box.replaceChildren(c);
+    };
+    img.src = url;
+  }
+
+  function card(p) {
+    const b = el("button", "card"); b.type = "button"; b.dataset.id = p.id;
+    b.setAttribute("aria-label", `Play voice message from ${p.author_name || p.author_handle || "a guest"}`);
+    const wave = el("div", "wave");
+    if (p.poster) still(p, wave);
+    const body = el("div", "body");
+    const len = el("span", "len");
+    const probe = new Audio(); probe.preload = "metadata"; probe.src = p.media;
+    probe.onloadedmetadata = () => { len.textContent = fmt(probe.duration); probe.removeAttribute("src"); };
+    body.append(el("span", "play"), el("span", "who", p.author_name || p.author_handle || "A guest"), len,
+      el("p", "text", p.text || ""));
+    b.append(wave, body);
+    b.onclick = () => (playing && playing.id === p.id) ? stop() : play(p);
+    return b;
+  }
+
+  function cardFor(id) { return document.querySelector(`.card[data-id="${CSS.escape(id)}"]`); }
+
+  async function play(p) {
+    stop();
+    playing = p;
+    const c = cardFor(p.id);
+    if (c) c.classList.add("playing");
+    const wave = c && c.querySelector(".wave");
+    if (wave && p.poster) {
+      const img = new Image(); img.alt = "";
+      img.src = URL.createObjectURL(await gifBlob(p));
+      if (playing !== p) return;
+      wave.replaceChildren(img);
+    }
+    audio.src = p.media;
+    audio.play().catch(stop);
+  }
+
+  function stop() {
+    audio.pause();
+    if (!playing) return;
+    const p = playing; playing = null;
+    const c = cardFor(p.id);
+    if (c) {
+      c.classList.remove("playing");
+      const img = c.querySelector(".wave img");
+      if (img) { URL.revokeObjectURL(img.src); still(p, c.querySelector(".wave")); }
+    }
+  }
+
+  audio.onended = () => {
+    const i = posts.findIndex(x => playing && x.id === playing.id);
+    stop();
+    if ($("auto").checked && posts.length > 1 && i >= 0) setTimeout(() => play(posts[(i + 1) % posts.length]), 1200);
+  };
+
+  function render(cfg) {
+    const list = $("list");
+    if (cfg.paused || !posts.length) {
+      stop();
+      list.replaceChildren(el("p", "empty"));
+      const e = list.firstChild;
+      e.append(el("b", null, cfg.paused ? "Back soon" : "No messages yet"),
+        cfg.paused ? (cfg.pause_message || "") : `Scan the QR code on the wall to leave one with #${cfg.hashtag}.`);
+      return;
+    }
+    // Keep existing cards (and whatever is playing); add new ones in order.
+    const keep = new Map([...list.querySelectorAll(".card")].map(n => [n.dataset.id, n]));
+    list.replaceChildren(...posts.map(p => keep.get(p.id) || card(p)));
+    if (playing && !posts.some(p => p.id === playing.id)) stop();   // un-approved while playing
+  }
+
+  async function load() {
+    try {
+      const r = await fetch("/api/listen", { headers: etag ? { "If-None-Match": etag } : {}, cache: "no-store" });
+      if (r.status === 304) return;
+      etag = r.headers.get("ETag") || "";
+      const d = await r.json();
+      setAccent(d.config.accent);
+      $("title").textContent = d.config.title;
+      $("tag").textContent = "#" + d.config.hashtag;
+      document.title = `Voice messages · #${d.config.hashtag}`;
+      posts = d.posts;
+      render(d.config);
+    } catch (_) { /* server restarting: try again on the next tick */ }
+  }
+  load();
+  setInterval(load, 10000);
+})();
+</script>
+</body>
+</html>

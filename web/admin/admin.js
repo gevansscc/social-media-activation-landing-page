@@ -45,7 +45,7 @@
     document.title = (s.pending ? `(${s.pending}) ` : "") + "Moderation · GradWall";
     const n = s.videos_processing || 0, busy = $("videoBusy");
     busy.hidden = !n;
-    busy.textContent = n ? `Getting ${n === 1 ? "a video" : n + " videos"} ready. ${n === 1 ? "It appears" : "They appear"} in Pending when done.` : "";
+    busy.textContent = n ? `Getting ${n === 1 ? "an upload" : n + " uploads"} ready (video or voice message). ${n === 1 ? "It appears" : "They appear"} in Pending when done.` : "";
   }
 
   function renderWallState() {
@@ -75,7 +75,10 @@
     c.append(sel);
 
     const m = el("div", "m");
-    if (p.media && p.media_type === "video") {
+    if (p.media && p.media_type === "audio") {
+      m.classList.add("is-voice");
+      if (p.poster) { const img = new Image(); img.loading = "lazy"; img.src = p.poster; img.alt = "Voice message waveform"; m.append(img); }
+    } else if (p.media && p.media_type === "video") {
       const v = el("video"); Object.assign(v, { muted: true, loop: true, playsInline: true, preload: p.poster ? "none" : "metadata", src: p.media });
       if (p.poster) v.poster = p.poster;
       m.classList.add("is-video");
@@ -280,8 +283,14 @@
     const media = $("lbMedia"), body = $("lbBody");
     media.textContent = ""; body.textContent = "";
     media.className = "lb-media" + (p.media ? "" : " textonly");
-    if (p.media && p.media_type === "video") {
-      const v = el("video"); Object.assign(v, { src: p.media, controls: true, autoplay: true, muted: true, loop: true, playsInline: true });
+    if (p.media && p.media_type === "audio") {
+      media.classList.add("voice");
+      if (p.poster) { const img = new Image(); img.src = p.poster; img.alt = ""; media.append(img); }
+      const a = el("audio"); Object.assign(a, { src: p.media, controls: true, autoplay: true });
+      media.append(a);
+    } else if (p.media && p.media_type === "video") {
+      // Opened by a click or key press, so the browser allows sound: moderators hear what the wall would play.
+      const v = el("video"); Object.assign(v, { src: p.media, controls: true, autoplay: true, muted: false, loop: true, playsInline: true });
       if (p.poster) v.poster = p.poster;
       media.append(v);
     } else if (p.media) {
@@ -361,7 +370,7 @@
   $("bulk").addEventListener("click", e => { const b = e.target.closest("[data-bulk]"); if (b) bulk(b.dataset.bulk); });
   document.querySelectorAll("dialog [data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
   document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e => { if (e.target === d) d.close(); }));
-  $("lightbox").addEventListener("close", () => $("lbMedia").querySelectorAll("video").forEach(v => v.pause()));
+  $("lightbox").addEventListener("close", () => $("lbMedia").querySelectorAll("video, audio").forEach(v => v.pause()));
   $("keysBtn").onclick = () => $("keys").showModal();
 
   $("fetchBtn").onclick = async () => {

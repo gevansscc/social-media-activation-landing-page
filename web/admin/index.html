@@ -135,13 +135,19 @@
 
       <fieldset>
         <legend><label class="switch"><input type="checkbox" name="sources.submit.enabled"> Upload page (QR code)</label></legend>
-        <p class="hint">Guests on the show Wi-Fi upload a photo or video from their phone. <a href="/submit/" target="_blank">Open it ↗</a></p>
+        <p class="hint">Guests on the show Wi-Fi upload a photo, video or voice message from their phone. <a href="/submit/" target="_blank">Open it ↗</a></p>
         <label class="switch"><input type="checkbox" name="sources.submit.video"> Allow videos</label>
         <label>Longest video on the wall <span class="hint">seconds; longer clips are trimmed</span>
           <input name="sources.submit.max_video_seconds" type="number" min="3" max="60" class="inline-num"></label>
-        <p class="hint">Every video, uploaded or from a hashtag, is converted on the server Pi before it reaches Pending: it plays on
-          every screen, without sound, and the location saved by the phone is removed.</p>
-        <p class="status err" id="videoToolsNote" hidden>Videos are off: ffmpeg isn't installed on the server Pi.
+        <label class="switch"><input type="checkbox" name="sources.submit.video_sound"> Keep the sound in videos</label>
+        <label class="switch"><input type="checkbox" name="sources.submit.audio"> Allow voice messages</label>
+        <label>Longest voice message <span class="hint">seconds; longer ones are trimmed</span>
+          <input name="sources.submit.max_audio_seconds" type="number" min="5" max="180" class="inline-num"></label>
+        <p class="hint">Every video and voice message is converted on the server Pi before it reaches Pending: it plays on every
+          screen, sound is set to one steady volume, and the location saved by the phone is removed. Sound only plays on
+          screens set up with speakers (<code>?sound=1</code>) and at the listening station (<a href="/listen/" target="_blank">open it ↗</a>).
+          <b>Listen to voice messages and videos before approving them.</b></p>
+        <p class="status err" id="videoToolsNote" hidden>Videos and voice messages are off: ffmpeg isn't installed on the server Pi.
           Install it with <code>sudo apt install ffmpeg</code>, then restart GradWall.</p>
       </fieldset>
 
