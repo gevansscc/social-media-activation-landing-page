@@ -8,7 +8,7 @@ The screen Pis don't change. They still use Raspberry Pi OS with Desktop and `de
 
 | On the Pi itself (the "host") | Inside the `gradwall` container |
 |---|---|
-| Raspberry Pi OS Lite (64-bit): no desktop, nothing extra | The Python backend (runs as a non-root user) |
+| Raspberry Pi OS Lite (64-bit): no desktop, nothing extra | The Python backend (runs as a non-root user), and ffmpeg for converting videos |
 | NetworkManager: the Wi-Fi, the VLANs, handing out addresses, `gradshow.internal` | nginx: the main site (port 80) and the upload-only site (port 8080) |
 | The upload network's firewall and DHCP/DNS (two small services) | |
 | SSH, so you can log in | |
@@ -90,7 +90,7 @@ It asks for the **moderator password**, then:
 1. Installs Docker from Docker's official packages, plus `nftables` for the upload-network firewall.
 2. Sets Docker up for this job (`/etc/docker/daemon.json`, explained below).
 3. Copies GradWall to `/opt/gradwall`.
-4. Builds the image and starts the `gradwall` container. The first build downloads about 60 MB and takes 2–5 minutes on a Pi 4. After that it starts in seconds, and it starts by itself at every boot.
+4. Builds the image and starts the `gradwall` container. The first build downloads a few hundred MB (most of it is ffmpeg, which converts videos) and takes 5–15 minutes on a Pi 4. After that it starts in seconds, and it starts by itself at every boot.
 
 Check it from your laptop: open `http://gradwall-server.local/display/` and `http://gradwall-server.local/admin/`.
 
@@ -179,7 +179,7 @@ cd /opt/gradwall && sudo docker compose build --pull && sudo docker compose up -
 ## Files
 
 ```
-Dockerfile           the image: Debian slim + nginx + python3 + GradWall
+Dockerfile           the image: Debian slim + nginx + python3 + ffmpeg + GradWall
 compose.yaml         how the container runs: host network, data folder, lock-down settings
 .dockerignore        keeps data, docs and tests out of the image
 docker/entrypoint.sh starts the backend (as non-root) and nginx; stops the container if either dies

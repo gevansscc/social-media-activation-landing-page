@@ -23,7 +23,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
+import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -44,6 +47,11 @@ ADMIN_PASSWORD = os.environ.get("GRADWALL_ADMIN_PASSWORD", "")
 USER_AGENT = "GradWall/1.0 (+local grad show social wall)"
 MAX_MEDIA_BYTES = 40 * 1024 * 1024
 MAX_BODY_BYTES = 16 * 1024 * 1024
+MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024   # keep in step with client_max_body_size in the nginx sites
+VIDEO_LONG_SIDE = 1280                        # converted videos are at most 1280 px on the long side (720p)
+VIDEO_COPY_LONG_SIDE = 1920                   # H.264 up to 1080p is kept as it is (only trimmed): no re-encoding
+FFMPEG = shutil.which("ffmpeg")
+FFPROBE = shutil.which("ffprobe")
 
 DEFAULT_SETTINGS = {
     "title": "Graphic Design Grad Show 2026",
@@ -60,7 +68,7 @@ DEFAULT_SETTINGS = {
     "poll_seconds": 60,
     "blocked_words": "",
     "sources": {
-        "submit": {"enabled": True},
+        "submit": {"enabled": True, "video": True, "max_video_seconds": 20},
         "mastodon": {"enabled": False, "instances": "mastodon.social"},
         "bluesky": {"enabled": False, "handle": "", "app_password": ""},
         "instagram": {"enabled": False, "user_id": "", "access_token": "", "graph_version": "v23.0"},
@@ -173,6 +181,140 @@ def download_media(url, key):
         return None, None
 
 
+# ---------------------------------------------------------------- video
+# Every video is turned into one safe format before anyone sees it: H.264 MP4, no sound, no metadata
+# (phones store the location in it), at most max_video_seconds long, plus a poster frame (.jpg).
+# H.264 that is already small enough is only trimmed and copied, which takes a second even on a Pi 2.
+# Anything else (iPhone HEVC, 4K, rotated clips) is re-encoded to 720p. One video at a time.
+
+VIDEO_LOCK = threading.Semaphore(1)
+VIDEO_JOBS = {"queued": 0}
+VIDEO_JOBS_LOCK = threading.Lock()
+
+
+def video_tools():
+    return bool(FFMPEG and FFPROBE)
+
+
+def ffprobe(src, extra=()):
+    out = subprocess.run([FFPROBE, "-v", "error", *extra, "-print_format", "json", "-show_streams", "-show_format", src],
+                         capture_output=True, timeout=60, check=True)
+    return json.loads(out.stdout or b"{}")
+
+
+def video_stream(info):
+    return next((st for st in info.get("streams", []) if st.get("codec_type") == "video"
+                 and not (st.get("disposition") or {}).get("attached_pic")), None)
+
+
+def stream_rotation(st):
+    rot = (st.get("tags") or {}).get("rotate")
+    for sd in st.get("side_data_list") or []:
+        if "rotation" in sd:
+            rot = sd["rotation"]
+    try:
+        return int(float(rot or 0)) % 360
+    except ValueError:
+        return 0
+
+
+def can_copy_video(st):
+    """True if the wall can play this stream as it is, so it only needs trimming (no re-encode)."""
+    w, h = int(st.get("width") or 0), int(st.get("height") or 0)
+    return (st.get("codec_name") == "h264" and st.get("pix_fmt") in ("yuv420p", "yuvj420p")
+            and 0 < max(w, h) <= VIDEO_COPY_LONG_SIDE and min(w, h) <= 1080 and stream_rotation(st) == 0)
+
+
+def nice():
+    try:
+        os.nice(10)   # the wall and uploads stay responsive while a video converts
+    except OSError:
+        pass
+
+
+def convert_video(src, key, max_seconds, protocols="file"):
+    """Convert src (a file path, or an HLS/MP4 URL) into media/<hash>.mp4 + .jpg. Returns the file name."""
+    pw = ["-protocol_whitelist", protocols]
+    info = ffprobe(src, pw)
+    st = video_stream(info)
+    if not st:
+        raise ValueError("no video in that file")
+    name = hashlib.sha1(key.encode()).hexdigest()[:24]
+    out, poster = MEDIA_DIR / (name + ".mp4"), MEDIA_DIR / (name + ".jpg")
+    tmp = MEDIA_DIR / (name + ".part.mp4")
+    cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *pw, "-i", src,
+           "-t", str(max_seconds), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]
+    if can_copy_video(st):
+        cmd += ["-c:v", "copy"]
+    else:
+        L = VIDEO_LONG_SIDE
+        cmd += ["-vf", f"scale={L}:{L}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
+                "-fpsmax", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-profile:v", "high", "-level", "4.0", "-threads", "2"]
+    cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=900, check=True, preexec_fn=nice)
+        dur = float(ffprobe(str(tmp)).get("format", {}).get("duration") or 0)
+        if dur < 0.2:
+            raise ValueError("the converted video is empty")
+        at = "0.5" if dur > 1 else "0"
+        subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-y", "-ss", at, "-i", str(tmp), "-frames:v", "1",
+                        "-q:v", "4", "-update", "1", str(poster)], capture_output=True, timeout=120, check=True)
+        tmp.replace(out)
+    except subprocess.CalledProcessError as e:
+        tmp.unlink(missing_ok=True)
+        raise ValueError((e.stderr or b"").decode(errors="replace").strip()[-300:] or "ffmpeg failed") from None
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    return out.name
+
+
+def video_job(fn, *args):
+    """Run fn while holding the one video slot, counting it so moderators can see what's in the works."""
+    with VIDEO_JOBS_LOCK:
+        VIDEO_JOBS["queued"] += 1
+    try:
+        with VIDEO_LOCK:
+            return fn(*args)
+    finally:
+        with VIDEO_JOBS_LOCK:
+            VIDEO_JOBS["queued"] -= 1
+
+
+def hls_best_variant(playlist_url, max_long_side=VIDEO_COPY_LONG_SIDE):
+    """Pick the largest stream up to 1080p from an HLS master playlist (Bluesky serves video as HLS)."""
+    raw, _ = http_request(playlist_url, timeout=20, max_bytes=256 * 1024)
+    text = raw.decode("utf-8", "replace")
+    best, best_px, lines = None, -1, text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.startswith("#EXT-X-STREAM-INF"):
+            continue
+        uri = next((l.strip() for l in lines[i + 1:] if l.strip() and not l.startswith("#")), None)
+        m = re.search(r"RESOLUTION=(\d+)x(\d+)", line)
+        w, h = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        if uri and max(w, h) <= max_long_side and w * h > best_px:
+            best, best_px = urllib.parse.urljoin(playlist_url, uri), w * h
+    return best or playlist_url   # not a master playlist: use it as it is
+
+
+def fetch_video(item, key, max_seconds):
+    """Download a source's video and convert it. Returns the media file name, or None to fall back."""
+    if item.get("video_hls"):
+        host = urllib.parse.urlsplit(item["video_hls"]).hostname or ""
+        if not (host == "bsky.app" or host.endswith(".bsky.app")):
+            return None
+        url = hls_best_variant(item["video_hls"])
+        return video_job(convert_video, url, key, max_seconds, "https,tls,tcp,crypto,hls,file")
+    raw, _ = http_request(item["media_url"], headers={"Accept": "*/*"}, timeout=60, max_bytes=MAX_MEDIA_BYTES)
+    if sniff_media(raw[:16])[1] != "video":
+        return None
+    with tempfile.NamedTemporaryFile(dir=DATA_DIR, suffix=".download") as f:
+        f.write(raw)
+        f.flush()
+        return video_job(convert_video, f.name, key, max_seconds)
+
+
 def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
@@ -187,6 +329,8 @@ def db_init():
     global DB
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    for left in list((DATA_DIR / "incoming").glob("*.upload")) + list(MEDIA_DIR.glob("*.part*")):
+        left.unlink(missing_ok=True)   # half-finished uploads or conversions from before a restart
     DB = sqlite3.connect(DB_PATH, check_same_thread=False)
     DB.row_factory = sqlite3.Row
     with DB_LOCK:
@@ -237,10 +381,15 @@ def public_post(r):
         media = "/media/" + r["media_local"]
     elif r["media_url"]:
         media = r["media_url"]
+    poster = None
+    if r["media_local"] and r["media_type"] == "video":
+        jpg = r["media_local"].rsplit(".", 1)[0] + ".jpg"
+        if (MEDIA_DIR / jpg).is_file():
+            poster = "/media/" + jpg
     return {
         "id": r["id"], "source": r["source"],
         "author_name": r["author_name"] or "", "author_handle": r["author_handle"] or "",
-        "text": r["text"] or "", "media_type": r["media_type"] if media else "none", "media": media,
+        "text": r["text"] or "", "media_type": r["media_type"] if media else "none", "media": media, "poster": poster,
         "media_count": r["media_count"], "created_at": r["created_at"], "pinned": bool(r["pinned"]),
     }
 
@@ -296,6 +445,18 @@ def ingest(item, settings, fetch_media=True):
     media_local, media_type = None, item.get("media_type", "none")
     if item.get("media_local"):
         media_local = item["media_local"]
+    elif fetch_media and status != "rejected" and video_tools() and (item.get("video_hls") or (
+            item.get("media_url") and media_type == "video")):
+        try:
+            media_local = fetch_video(item, pid, max_video_seconds(settings))
+            if media_local:
+                media_type = "video"
+        except Exception as e:  # noqa: BLE001 - fall back to the still image / remote file below
+            log(f"video failed for {pid}: {e}")
+        if not media_local and item.get("media_url"):
+            media_local, kind = download_media(item.get("poster_url") or item["media_url"], pid)
+            if kind:
+                media_type = kind
     elif item.get("media_url") and fetch_media and status != "rejected":
         media_local, kind = download_media(item["media_url"], pid)
         if kind:
@@ -320,6 +481,13 @@ def ingest(item, settings, fetch_media=True):
 # ---------------------------------------------------------------- sources
 
 SOURCE_STATUS = {}  # name -> {"last_run", "ok", "message", "new"}
+
+
+def max_video_seconds(settings):
+    try:
+        return max(3, min(60, int(settings["sources"]["submit"].get("max_video_seconds") or 20)))
+    except (TypeError, ValueError):
+        return 20
 
 
 def tag_in(text, tag, extra_tags=()):
@@ -367,6 +535,7 @@ def fetch_mastodon(cfg, tag):
                 "text": strip_html(s.get("content", "")),
                 "permalink": s.get("url") or uri,
                 "media_url": first.get("url") if first else None,
+                "poster_url": first.get("preview_url") if first and first["type"] != "image" else None,
                 "media_type": ("video" if first and first["type"] != "image" else "image") if first else "none",
                 "media_count": len(media),
                 "created_at": s.get("created_at"),
@@ -416,8 +585,10 @@ def fetch_bluesky(cfg, tag):
         media_url, mtype, count = None, "none", 0
         if et.startswith("app.bsky.embed.images") and embed.get("images"):
             media_url, mtype, count = embed["images"][0].get("fullsize"), "image", len(embed["images"])
-        elif et.startswith("app.bsky.embed.video") and embed.get("thumbnail"):
-            media_url, mtype, count = embed["thumbnail"], "image", 1   # HLS video: show poster frame
+        video_hls = None
+        if et.startswith("app.bsky.embed.video") and embed.get("thumbnail"):
+            # HLS video: converted to MP4 on the Pi when ffmpeg is there, else its poster frame is shown
+            media_url, mtype, count, video_hls = embed["thumbnail"], "image", 1, embed.get("playlist")
         labels = {l.get("val") for l in (p.get("labels") or [])}
         bad = labels & BSKY_FLAG_LABELS
         out.append({
@@ -427,7 +598,7 @@ def fetch_bluesky(cfg, tag):
             "author_avatar": author.get("avatar", ""),
             "text": text,
             "permalink": f"https://bsky.app/profile/{author.get('handle')}/post/{rkey}",
-            "media_url": media_url, "media_type": mtype, "media_count": count,
+            "media_url": media_url, "media_type": mtype, "media_count": count, "video_hls": video_hls,
             "created_at": rec.get("createdAt") or p.get("indexedAt"),
             "flag_reason": f"Bluesky label: {', '.join(sorted(bad))}" if bad else None,
         })
@@ -507,6 +678,25 @@ def poller():
         wait = max(15, int(get_settings().get("poll_seconds") or 60))
         POLL_NOW.wait(wait)
         POLL_NOW.clear()
+
+
+def videos_open(s):
+    sub = s["sources"]["submit"]
+    return bool(sub.get("enabled") and sub.get("video", True) and video_tools())
+
+
+def process_uploaded_video(path, item):
+    """Background: convert a guest's video, then put the post in Pending. The upload file is always removed."""
+    pid = "submit:" + item["source_id"]
+    try:
+        settings = get_settings()
+        item["media_local"] = video_job(convert_video, str(path), pid, max_video_seconds(settings))
+        ingest(item, settings, fetch_media=False)
+        log(f"video upload ready for moderation ({pid})")
+    except Exception as e:  # noqa: BLE001
+        log(f"video upload {pid} could not be converted: {e}")
+    finally:
+        Path(path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -639,6 +829,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_wall(qs)
         if key == ("POST", "/api/submit"):
             return self.api_submit()
+        if key == ("POST", "/api/submit-video"):
+            return self.api_submit_video()
         if key == ("GET", "/api/admin/posts"):
             return self.api_admin_posts(qs)
         if key == ("GET", "/api/admin/screens"):
@@ -674,6 +866,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg["guest_wifi_password"] = ""   # only reveal it while the QR is meant to be on the wall
         cfg["hashtag"] = clean_tag(cfg["hashtag"])
         cfg["submit_enabled"] = bool(s["sources"]["submit"].get("enabled"))
+        cfg["video_enabled"] = videos_open(s)
         cfg["networks"] = [label for key, label in (("instagram", "Instagram"), ("bluesky", "Bluesky"), ("mastodon", "Mastodon"))
                            if s["sources"][key].get("enabled")]
         posts = []
@@ -711,6 +904,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"config": {
             "title": s["title"], "hashtag": clean_tag(s["hashtag"]), "accent": s["accent"],
             "submit_enabled": bool(s["sources"]["submit"].get("enabled")),
+            "video_enabled": videos_open(s),
+            "max_video_seconds": max_video_seconds(s),
+            "max_video_mb": MAX_VIDEO_UPLOAD_BYTES // (1024 * 1024),
         }})
 
     def api_submit(self):
@@ -750,6 +946,52 @@ class Handler(BaseHTTPRequestHandler):
             "media_count": 1 if media_local else 0, "created_at": now_iso(),
         }, s, fetch_media=False)
         return self.send_json({"ok": True})
+
+    def api_submit_video(self):
+        """The phone sends the video file itself as the body (no JSON), with the words in X-Post-* headers."""
+        s = get_settings()
+        if not videos_open(s):
+            raise ApiError(403, "Video uploads are closed right now")
+        ip = self.client_ip()
+        hits = [t for t in SUBMIT_HITS.get(ip, []) if time.time() - t < 600]
+        if len(hits) >= 6:
+            raise ApiError(429, "You've shared a lot. Give it a few minutes and try again.")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0:
+            raise ApiError(411, "No video received")
+        if n > MAX_VIDEO_UPLOAD_BYTES:
+            raise ApiError(413, f"That video is too big (over {MAX_VIDEO_UPLOAD_BYTES // 1048576} MB). Try a shorter clip.")
+        hdr = lambda k, lim: urllib.parse.unquote(self.headers.get(k) or "").strip()[:lim]  # noqa: E731
+        name, handle, text = hdr("X-Post-Name", 60), hdr("X-Post-Handle", 60), hdr("X-Post-Text", 500)
+        if handle and not handle.startswith("@"):
+            handle = "@" + handle
+        source_id = secrets.token_hex(8)
+        incoming = DATA_DIR / "incoming"
+        incoming.mkdir(exist_ok=True)
+        path = incoming / (source_id + ".upload")
+        try:
+            with open(path, "wb") as f:
+                left = n
+                while left:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        raise ApiError(400, "The upload was cut off. Please try again.")
+                    f.write(chunk)
+                    left -= len(chunk)
+            with open(path, "rb") as f:
+                if sniff_media(f.read(16))[1] != "video":
+                    raise ApiError(400, "Please choose a video (MP4 or MOV)")
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        SUBMIT_HITS[ip] = hits + [time.time()]
+        item = {"source": "submit", "source_id": source_id, "author_name": name, "author_handle": handle,
+                "text": text, "media_type": "video", "media_count": 1, "created_at": now_iso()}
+        threading.Thread(target=process_uploaded_video, args=(path, item), daemon=True).start()
+        return self.send_json({"ok": True, "processing": True}, 202)
 
     # ---- admin API
     def api_admin_posts(self, qs):
@@ -860,7 +1102,16 @@ class Handler(BaseHTTPRequestHandler):
                     continue  # blank secret field means "keep the saved one"
                 if (src, f) in SECRET_FIELDS and v == "__clear__":
                     v = ""
-                cur["sources"][src][f] = bool(v) if f == "enabled" else str(v).strip()
+                if f in ("enabled", "video"):
+                    v = bool(v)
+                elif f == "max_video_seconds":
+                    try:
+                        v = max(3, min(60, int(v)))
+                    except (TypeError, ValueError):
+                        raise ApiError(400, "Longest video must be a number of seconds (3 to 60)") from None
+                else:
+                    v = str(v).strip()
+                cur["sources"][src][f] = v
         save_settings(cur)
         if any(k in body for k in ("hashtag", "sources")):
             POLL_NOW.set()
@@ -907,7 +1158,8 @@ def stats():
         pinned = DB.execute("SELECT COUNT(*) FROM posts WHERE pinned=1 AND status='approved'").fetchone()[0]
     out = {"pending": 0, "approved": 0, "rejected": 0}
     out.update({r["status"]: r["n"] for r in rows})
-    out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"])
+    out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"],
+               videos_processing=VIDEO_JOBS["queued"])
     return out
 
 
@@ -920,7 +1172,7 @@ def admin_settings_payload():
     with DB_LOCK:
         blocked = [dict(r) for r in DB.execute("SELECT source, handle, created_at FROM blocked_authors ORDER BY created_at DESC")]
     return {"settings": masked, "source_status": SOURCE_STATUS, "blocked_authors": blocked, "stats": stats(),
-            "admin_password_set": bool(ADMIN_PASSWORD)}
+            "admin_password_set": bool(ADMIN_PASSWORD), "video_tools": video_tools()}
 
 
 # ---------------------------------------------------------------- demo data

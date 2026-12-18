@@ -55,6 +55,7 @@
 </div>
 
 <div class="banner" id="sourceBanner" hidden></div>
+<div class="banner info" id="videoBusy" role="status" hidden></div>
 
 <main class="grid" id="grid" aria-live="polite"></main>
 <p class="empty" id="empty" hidden></p>
@@ -134,7 +135,14 @@
 
       <fieldset>
         <legend><label class="switch"><input type="checkbox" name="sources.submit.enabled"> Upload page (QR code)</label></legend>
-        <p class="hint">Guests on the show Wi-Fi upload a photo from their phone. <a href="/submit/" target="_blank">Open it ↗</a></p>
+        <p class="hint">Guests on the show Wi-Fi upload a photo or video from their phone. <a href="/submit/" target="_blank">Open it ↗</a></p>
+        <label class="switch"><input type="checkbox" name="sources.submit.video"> Allow videos</label>
+        <label>Longest video on the wall <span class="hint">seconds; longer clips are trimmed</span>
+          <input name="sources.submit.max_video_seconds" type="number" min="3" max="60" class="inline-num"></label>
+        <p class="hint">Every video, uploaded or from a hashtag, is converted on the server Pi before it reaches Pending: it plays on
+          every screen, without sound, and the location saved by the phone is removed.</p>
+        <p class="status err" id="videoToolsNote" hidden>Videos are off: ffmpeg isn't installed on the server Pi.
+          Install it with <code>sudo apt install ffmpeg</code>, then restart GradWall.</p>
       </fieldset>
 
       <fieldset>

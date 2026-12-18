@@ -14,10 +14,10 @@ A live, moderated "living billboard" for the graphic design grad show. It runs o
  Instagram ┐
  Bluesky   ├─► Python backend ──► Pending ──(moderator approves)──► Wall
  Mastodon  │   (polls the hashtag,    ▲
- QR upload ┘    saves photos)       admin page
+ QR upload ┘    saves photos/videos)  admin page
 ```
 
-- **No internet needed during the show** for the wall itself. Fonts, the QR library and every approved photo are stored on the Pi. If the venue internet drops, the wall keeps playing; only new social posts pause.
+- **No internet needed during the show** for the wall itself. Fonts, the QR library and every approved photo and video are stored on the Pi. If the venue internet drops, the wall keeps playing; only new social posts pause.
 - **No extra software** beyond `nginx` and the `python3` that ships with Raspberry Pi OS. No pip, no Node, no database server (it uses SQLite).
 
 ---
@@ -193,7 +193,7 @@ Each screen's settings are in `/etc/gradwall-display.env` if you need to change 
 1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
 2. On the admin laptop, join the show Wi-Fi and open `http://gradshow.internal/admin/`. Type the `http://` the first time, or the browser may treat it as a search, then bookmark it. The **Screens** button at the top should say "3 screens live". Click it to see each screen, what it's showing right now, and its address.
 3. Unplug one screen's power. Within 20 seconds the Screens button turns red and names it. Plug it back in: it rejoins and reappears by itself.
-4. With a phone, join the upload Wi-Fi from the wall's QR code and send a photo from the far corners of the room. It should land in Pending.
+4. With a phone, join the upload Wi-Fi from the wall's QR code and send a photo **and a short video** from the far corners of the room. Both should land in Pending (the video after a short "Getting a video ready" note in the admin page).
 
 ### D. Settings for the show
 
@@ -222,7 +222,8 @@ The wall picks its layout from the screen shape. To force one, add `?layout=port
 ### What the wall does
 
 - Shows one post large at a time (default 9 seconds; change "Seconds per post"), with an accent-colour wipe between posts.
-- Photos are never cropped: tall and wide artwork fits completely, on a blurred version of itself.
+- Photos and videos are never cropped: tall and wide artwork fits completely, on a blurred version of itself.
+- Videos play muted for their full length (up to 30 seconds), then the wall moves on.
 - Text-only posts become full-bleed typographic posters, sized to fit.
 - **New approved posts jump the queue** and carry a "Just posted" badge.
 - **Pinned** posts come round about every fourth slide.
@@ -247,7 +248,7 @@ Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password
 
 Turn sources on in **Settings › Where posts come from**. A short status line under each one shows whether its last check worked. A yellow banner appears in the admin page if a source is failing.
 
-### Photo uploads on site: the sealed-off upload Wi-Fi
+### Photo and video uploads on site: the sealed-off upload Wi-Fi
 
 The show runs **two** Wi-Fi networks, both controlled by the server Pi:
 
@@ -258,7 +259,7 @@ The show runs **two** Wi-Fi networks, both controlled by the server Pi:
 
 Everyone else takes part from anywhere with the hashtag.
 
-**How it works for a guest:** they scan the QR code on the wall, and their phone offers to join GradShow-Share. On joining, the phone sees there's no internet and pops up the upload page by itself (the same way hotel Wi-Fi shows a sign-in page). They add a photo and send it, and it waits in Pending for a moderator. They can also go to `http://gradshow.internal` while joined.
+**How it works for a guest:** they scan the QR code on the wall, and their phone offers to join GradShow-Share. On joining, the phone sees there's no internet and pops up the upload page by itself (the same way hotel Wi-Fi shows a sign-in page). They add a photo or video and send it, and it waits in Pending for a moderator. They can also go to `http://gradshow.internal` while joined.
 
 **Set it up:** with an access point, it's Wi-Fi 2 on the access point (section 3, A2). With the Pi's own Wi-Fi, add `--guest-ssid` and `--guest-password` to the hotspot script and plug in a USB Wi-Fi adapter (section 3, A3). Either way the script fills in the upload Wi-Fi name and password in Settings, so the wall's QR code joins it straight away. Use `--guest-open` instead of `--guest-password` for a network with no password.
 
@@ -276,6 +277,24 @@ Everyone else takes part from anywhere with the hashtag.
 **Test with real phones before the show.** Try at least one recent iPhone and one Android. The pop-up sign-in window on some phones won't open the photo picker. If that happens, the page tells guests what to do: choose "Use without internet" (iPhone) or "Keep Wi-Fi connection" (Android), then open `gradshow.internal` in the browser.
 
 **Radio tip:** an access point handles dozens of phones easily. The Pi's built-in Wi-Fi handles only a handful of devices in hotspot mode, so with the hotspot setup the upload Wi-Fi goes on the USB adapter (the default, `--guest-iface wlan1`).
+
+### Videos
+
+Guests can upload videos, and video posts from Bluesky, Mastodon and Instagram play on the wall too.
+
+**How it works:** every video is converted on the server Pi (with `ffmpeg`, which the installers add) **before** it reaches Pending. That way:
+
+- **It plays on every screen.** iPhones record HEVC (`.mov`) by default, which Chromium on the Pi can't play. Converted videos are always H.264 MP4.
+- **No sound.** The wall is silent, and stripping audio means nobody's conversation ends up on a projector.
+- **No location.** Phones save where a video was filmed inside the file. Conversion removes it.
+- **Short.** Videos are trimmed to **Longest video on the wall** (default 20 seconds; Settings › Upload page). A video slide stays up for its whole length, up to 30 seconds.
+- **Offline.** Videos are saved on the Pi like photos, so they keep playing if the internet drops. Bluesky video (normally streamed) is saved too.
+
+For a guest: tap **Add a photo or video**, pick a clip, and send. A progress bar shows the upload (clips can be up to 200 MB). The admin page shows "Getting a video ready" until it appears in Pending, with a **▶ Video** badge. Hover over the card to play it, or open it for full size.
+
+**How long conversion takes:** videos already in H.264 up to 1080p (most Android phones, Mastodon, Instagram, and iPhones set to *Most Compatible*) are only trimmed, which takes about a second even on a Pi 2. Other videos are converted to 720p, one at a time. On a Pi 4 or 5 that takes seconds. **On a Pi 2 it can take a few minutes per iPhone clip** (an estimate: time one from your own phone before the show). Setting **Longest video** to 10 seconds roughly halves it, or ask guests with iPhones to set *Settings › Camera › Formats* to *Most Compatible*.
+
+To turn videos off, untick **Allow videos** in Settings. The upload page then offers photos only. If `ffmpeg` is missing, videos switch off by themselves and Settings says so.
 
 ### Bluesky, Mastodon and Instagram
 
@@ -301,11 +320,12 @@ Instagram is the hard one. Meta must approve the app for *Instagram Public Conte
 ## 8. Safety and privacy
 
 - The moderation page and every moderation API call require the password. The wall and upload page are public on the local network only.
-- Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4 and WebM are kept.
+- Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4, MOV and WebM are accepted, and every video is re-saved by `ffmpeg` without sound or location before anyone sees it.
+- Guests' photos lose their location too: the upload page redraws them before sending.
 - Guest text is always shown as plain text, never as HTML.
-- The Pi keeps only what guests type in, and the post text, name and photo from the social networks.
+- The Pi keeps only what guests type in, and the post text, name, photo or video from the social networks.
 
-**After the show**: back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos). To wipe and start fresh:
+**After the show**: back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos and videos). To wipe and start fresh:
 
 ```bash
 sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p /opt/gradwall/data/media && sudo chown -R gradwall:gradwall /opt/gradwall/data && sudo systemctl start gradwall
@@ -319,6 +339,8 @@ sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p 
 | Screens or laptop get no address from the access point's Wi-Fi | The access point is in router mode or its DHCP is on. Switch it to access point / bridge mode with DHCP off. Check the cable goes into the Pi's built-in port. |
 | A phone on the upload Wi-Fi gets a `10.42.0.x` address, or can open `/admin/` | Wi-Fi 2 isn't tagged with VLAN 20 on the access point. Fix it before guests arrive. |
 | Server Pi has no internet after switching to the access point | Its Ethernet port now goes to the access point. Use a USB-Ethernet adapter, USB tethering, or `--uplink-ssid` (section 3, A2). |
+| Guests can't choose a video | Check **Allow videos** in Settings. If Settings says ffmpeg isn't installed: `sudo apt install ffmpeg`, then `sudo systemctl restart gradwall` (Docker: rebuild with `docker/setup-pi.sh`). |
+| A video was uploaded but never reached Pending | It couldn't be converted (for example, the file was damaged). The reason is in `sudo journalctl -u gradwall -n 50` (Docker: `sudo docker logs gradwall`). |
 | No QR code on the wall | Set **QR / upload link** in Settings, and make sure **Show the QR code** and **Upload page** are on. |
 | Phone can't open the upload page | The phone isn't on the show Wi-Fi (it may have fallen back to mobile data or the venue Wi-Fi). Have it join the upload Wi-Fi from the wall's QR code. |
 | A source shows ✕ in Settings | Read the message. "HTTP 401" means a wrong password or token; "Host not found" means the Pi has no internet. |

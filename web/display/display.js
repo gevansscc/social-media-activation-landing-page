@@ -100,11 +100,11 @@
     const tag = el("b", null, "#" + cfg.hashtag);
     if (showQr && guestWifi) {
       // QR joins the sealed-off upload Wi-Fi; the phone then opens the upload page by itself.
-      $("how1").textContent = "Scan to put your photo on this wall";
-      how2.append("Joins our photo Wi\u2011Fi, ", el("b", null, guestWifi), ", and the upload page opens by itself. ");
+      $("how1").textContent = `Scan to put your ${cfg.video_enabled ? "photo or video" : "photo"} on this wall`;
+      how2.append("Joins our upload Wi\u2011Fi, ", el("b", null, guestWifi), ", and the upload page opens by itself. ");
       if (nets.length) how2.append("Or post with ", tag, " on " + listJoin(nets) + ".");
     } else if (showQr) {
-      $("how1").textContent = "Scan to put your photo on this wall";
+      $("how1").textContent = `Scan to put your ${cfg.video_enabled ? "photo or video" : "photo"} on this wall`;
       if (nets.length) how2.append("Or post with ", tag, " on " + listJoin(nets) + ". ");
       how2.append("Posts appear after a quick review.");
     } else {
@@ -180,6 +180,7 @@
       if (p.media_type === "video") {
         const v = el("video", "art");
         Object.assign(v, { muted: true, loop: true, autoplay: true, playsInline: true, preload: "auto" });
+        if (p.poster) v.poster = p.poster;
         v.oncanplay = () => done(v);
         v.onerror = () => done(null);
         v.src = p.media;
@@ -201,7 +202,8 @@
         const s = el("div", "slide media");
         const frame = el("div", "frame");
         const bd = el("div", "backdrop");
-        bd.style.backgroundImage = p.media_type === "video" ? "none" : `url("${p.media.replace(/"/g, "%22")}")`;
+        const still = p.media_type === "video" ? p.poster : p.media;
+        bd.style.backgroundImage = still ? `url("${still.replace(/"/g, "%22")}")` : "none";
         frame.append(bd, media);
         const cap = el("div", "cap");
         cap.append(el("div", "progress"));
@@ -233,7 +235,7 @@
     const s = el("div", "slide empty");
     const big = el("p", "empty-big");
     big.append("Your post", el("br"), "could be ", el("em", null, "here"));
-    s.append(big, el("p", "empty-small", `Share a photo with #${cfg ? cfg.hashtag : ""} and it will appear on this wall after a quick review.`));
+    s.append(big, el("p", "empty-small", `Share a ${cfg && cfg.video_enabled ? "photo or video" : "photo"} with #${cfg ? cfg.hashtag : ""} and it will appear on this wall after a quick review.`));
     return s;
   }
 
@@ -308,9 +310,9 @@
       const p = list[i];
       let t;
       if (!p) t = el("div", "thumb t-empty");
-      else if (p.media && p.media_type === "image") {
+      else if (p.media && (p.media_type === "image" || p.poster)) {
         t = el("div", "thumb");
-        const img = new Image(); img.src = p.media; img.alt = ""; img.onerror = () => img.remove();
+        const img = new Image(); img.src = p.media_type === "image" ? p.media : p.poster; img.alt = ""; img.onerror = () => img.remove();
         t.append(img);
       } else if (p.media && p.media_type === "video") {
         t = el("div", "thumb");

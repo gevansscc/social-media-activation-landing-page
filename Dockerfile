@@ -1,9 +1,10 @@
-# GradWall in one container: the Python backend + nginx (main site on :80, upload-only site on :8080).
+# GradWall in one container: the Python backend + nginx (main site on :80, upload-only site on :8080),
+# plus ffmpeg, which turns every video into an MP4 the screens can play.
 # Runs with the host's network (see compose.yaml): the Pi itself does the Wi-Fi, VLANs and firewall.
 FROM debian:trixie-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nginx python3 ca-certificates util-linux \
+ && apt-get install -y --no-install-recommends nginx python3 ffmpeg ca-certificates util-linux \
  && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/* /etc/nginx/conf.d/* \
  && groupadd --system --gid 10001 gradwall \
  && useradd --system --uid 10001 --gid gradwall --home-dir /opt/gradwall --shell /usr/sbin/nologin gradwall

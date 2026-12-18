@@ -40,6 +40,8 @@ Set it in **Admin › Settings › Hashtag** (without the `#`). All connected ap
 
 ## 2. Bluesky (0–10 minutes)
 
+Photos and videos both come through. Bluesky videos are saved onto the Pi and converted like guests' uploads (README section 6, Videos).
+
 ### Option A: no account (try this first)
 
 1. In **Admin › Settings › Where posts come from › Bluesky**, turn **Bluesky** on and leave **Handle** and **App password** blank.

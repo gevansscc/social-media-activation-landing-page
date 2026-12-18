@@ -26,7 +26,10 @@
   .pick .plus { display: block; width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 40px; line-height: 62px; font-weight: 300; }
   .pick b { display: block; font-size: 20px; }
   .pick small { color: #8d8a84; }
-  .pick img { display: block; width: 100%; max-height: 70svh; object-fit: contain; background: #000; }
+  .pick img, .pick video { display: block; width: 100%; max-height: 70svh; object-fit: contain; background: #000; }
+  .vidnote { margin: -8px 0 0; font-size: 14px; color: #c9c6bf; }
+  .bar { height: 6px; border-radius: 3px; background: #2d2c2a; overflow: hidden; margin-top: -6px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
   .pick.has { border-style: solid; }
   .change { position: absolute; bottom: 12px; right: 12px; background: rgba(0,0,0,.75); color: #fff; border-radius: 99px; padding: 6px 12px; font-size: 14px; pointer-events: none; }
   label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 15px; }
@@ -60,12 +63,13 @@
   <div class="h1wrap"><h1 id="h1"><span>#</span><span id="tag" style="color:inherit"></span></h1></div>
 
   <section id="formView">
-    <p class="lede">Share a photo from the show. After a quick check by our team, it appears on the big screen.</p>
+    <p class="lede">Share a <span class="what">photo</span> from the show. After a quick check by our team, it appears on the big screen.</p>
     <form id="form" novalidate>
       <div class="pick" id="pick">
         <input type="file" id="file" accept="image/*" aria-label="Choose a photo">
-        <div id="pickEmpty"><span class="plus">+</span><b>Add a photo</b><small>Take one or choose from your library</small></div>
+        <div id="pickEmpty"><span class="plus">+</span><b>Add a <span class="what">photo</span></b><small>Take one or choose from your library</small></div>
       </div>
+      <p class="vidnote" id="vidNote" hidden></p>
       <label>Say something
         <textarea id="text" maxlength="500" placeholder="What caught your eye?"></textarea></label>
       <span class="counter" id="counter">0 / 500</span>
@@ -74,15 +78,16 @@
         <label><span>Handle <span class="opt">optional</span></span><input type="text" id="handle" maxlength="60" placeholder="@you" autocapitalize="off" autocomplete="off"></label>
       </div>
       <label class="consent"><input type="checkbox" id="consent">
-        <span>I took this photo or have permission to share it, and I'm happy for it to be shown on screen at the show.</span></label>
+        <span>I took this <span class="what">photo</span> or have permission to share it, and I'm happy for it to be shown on screen at the show.</span></label>
       <p class="err" id="err" hidden></p>
       <button type="submit" id="send">Send to the wall</button>
+      <div class="bar" id="bar" hidden><i></i></div>
     </form>
   </section>
 
   <section id="doneView" class="done" hidden>
     <p class="big">Thanks!<br><span>Look up.</span></p>
-    <p>Your post is in the queue. Once our team has checked it, it'll appear on the wall.</p>
+    <p id="doneMsg">Your post is in the queue. Once our team has checked it, it'll appear on the wall.</p>
     <button class="ghost" id="again" type="button">Share another</button>
   </section>
 
@@ -90,16 +95,16 @@
     <p class="lede">Uploads are closed right now. You can still post with the hashtag on social media.</p>
   </section>
 
-  <p class="fine" id="cnaHint">Photo button not opening? Close this window, choose to stay connected
+  <p class="fine" id="cnaHint">Upload button not opening? Close this window, choose to stay connected
     (&ldquo;Use without internet&rdquo; on iPhone, &ldquo;Keep Wi-Fi connection&rdquo; on Android), then open your browser and go to
     <b id="hostName"></b>.</p>
-  <p class="fine">Posts are reviewed before they go on screen. Only the photo, message, name and handle you give here are kept.</p>
+  <p class="fine">Posts are reviewed before they go on screen. Only the <span class="what">photo</span>, message, name and handle you give here are kept.<span id="soundNote" hidden> Videos play without sound, and the location saved in them is removed.</span></p>
 </main>
 <script src="/assets/common.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  let imageData = null;
+  let imageData = null, videoFile = null, maxSecs = 20, maxMB = 200, videoOK = false;
   // Only on the upload Wi-Fi (served at the site root) is the phone likely inside a sign-in window.
   if (location.pathname === "/") $("hostName").textContent = location.host;
   else $("cnaHint").hidden = true;
@@ -112,6 +117,12 @@
     document.title = `Share to #${c.hashtag}`;
     fitTag();
     if (!c.submit_enabled) { $("formView").hidden = true; $("closedView").hidden = false; }
+    if (c.video_enabled) {
+      videoOK = true; maxSecs = c.max_video_seconds || 20; maxMB = c.max_video_mb || 200;
+      $("file").accept = "image/*,video/*"; $("file").setAttribute("aria-label", "Choose a photo or video");
+      document.querySelectorAll(".what").forEach(n => n.textContent = "photo or video");
+      $("soundNote").hidden = false;
+    }
   }).catch(() => {});
 
   function fitTag() {
@@ -142,21 +153,65 @@
     });
   }
 
+  function clearPick() {
+    imageData = null; videoFile = null;
+    const pick = $("pick");
+    pick.querySelectorAll("img, video, .change").forEach(n => { if (n.src && n.src.startsWith("blob:")) URL.revokeObjectURL(n.src); n.remove(); });
+    pick.classList.remove("has"); $("pickEmpty").hidden = false; $("vidNote").hidden = true;
+  }
+  function showPicked(node, label) {
+    const pick = $("pick");
+    pick.classList.add("has"); $("pickEmpty").hidden = true;
+    const ch = document.createElement("span"); ch.className = "change"; ch.textContent = label;
+    pick.append(node, ch);
+  }
+  const isVideo = f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name);
+
   $("file").onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
-    showErr("");
+    showErr(""); clearPick();
+    if (isVideo(f)) {
+      if (!videoOK) { e.target.value = ""; return showErr("Please choose a photo. Videos can't be shared right now."); }
+      if (f.size > maxMB * 1048576) { e.target.value = ""; return showErr(`That video is over ${maxMB} MB. Try a shorter clip.`); }
+      videoFile = f;
+      const v = document.createElement("video");
+      Object.assign(v, { muted: true, loop: true, autoplay: true, playsInline: true, src: URL.createObjectURL(f) });
+      v.setAttribute("aria-label", "Your video");
+      const note = $("vidNote");
+      note.textContent = `Video. Shown on the wall without sound, up to ${maxSecs} seconds.`;
+      note.hidden = false;
+      v.onloadedmetadata = () => {
+        if (isFinite(v.duration) && v.duration > maxSecs + 0.5)
+          note.textContent = `Video. Only the first ${maxSecs} seconds will be shown on the wall, without sound.`;
+      };
+      showPicked(v, "Change video");
+      return;
+    }
     try {
       imageData = await resize(f);
-      const pick = $("pick");
-      pick.classList.add("has");
-      pick.querySelectorAll("img, .change").forEach(n => n.remove());
-      $("pickEmpty").hidden = true;
       const img = new Image(); img.src = imageData; img.alt = "Your photo";
-      const ch = document.createElement("span"); ch.className = "change"; ch.textContent = "Change photo";
-      pick.append(img, ch);
+      showPicked(img, "Change photo");
     } catch (err) { imageData = null; showErr(err.message); }
   };
+
+  // Videos go up as the file itself, with a progress bar (they can be tens of MB on show Wi-Fi).
+  function sendVideo(file, fields, onProgress) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", "/api/submit-video");
+      x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+      for (const [k, v] of Object.entries(fields)) x.setRequestHeader(k, encodeURIComponent(v));
+      x.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () => {
+        let d = {}; try { d = JSON.parse(x.responseText); } catch (_) {}
+        if (x.status >= 200 && x.status < 300) resolve(d);
+        else reject(new Error(d.error || (x.status === 413 ? `That video is over ${maxMB} MB. Try a shorter clip.` : "Something went wrong. Please try again.")));
+      };
+      x.onerror = () => reject(new Error("Failed to fetch"));
+      x.send(file);
+    });
+  }
 
   $("text").oninput = e => $("counter").textContent = `${e.target.value.length} / 500`;
 
@@ -165,18 +220,29 @@
   $("form").onsubmit = async e => {
     e.preventDefault();
     const text = $("text").value.trim();
-    if (!imageData && !text) return showErr("Add a photo or a message.");
+    if (!imageData && !videoFile && !text) return showErr(videoOK ? "Add a photo, a video or a message." : "Add a photo or a message.");
     if (!$("consent").checked) return showErr("Please tick the box to say it's OK to show this.");
     showErr("");
     const btn = $("send");
     btn.disabled = true; btn.textContent = "Sending…";
     try {
-      const r = await fetch("/api/submit", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: imageData || "", text, name: $("name").value, handle: $("handle").value }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || "Something went wrong. Please try again.");
+      if (videoFile) {
+        const bar = $("bar"), fill = bar.firstElementChild;
+        bar.hidden = false; fill.style.width = "0";
+        await sendVideo(videoFile, { "X-Post-Text": text, "X-Post-Name": $("name").value, "X-Post-Handle": $("handle").value }, f => {
+          fill.style.width = Math.round(f * 100) + "%";
+          btn.textContent = f < 1 ? `Uploading… ${Math.round(f * 100)}%` : "Almost there…";
+        }).finally(() => { bar.hidden = true; });
+        $("doneMsg").textContent = "Your video is in the queue. We get it ready for the screens, our team checks it, and then it appears on the wall.";
+      } else {
+        const r = await fetch("/api/submit", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image: imageData || "", text, name: $("name").value, handle: $("handle").value }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || "Something went wrong. Please try again.");
+        $("doneMsg").textContent = "Your post is in the queue. Once our team has checked it, it'll appear on the wall.";
+      }
       $("formView").hidden = true; $("doneView").hidden = false;
       scrollTo(0, 0);
     } catch (err) {
@@ -187,10 +253,8 @@
   };
 
   $("again").onclick = () => {
-    imageData = null;
+    clearPick();
     $("form").reset(); $("counter").textContent = "0 / 500";
-    $("pick").classList.remove("has"); $("pick").querySelectorAll("img, .change").forEach(n => n.remove());
-    $("pickEmpty").hidden = false;
     $("doneView").hidden = true; $("formView").hidden = false;
   };
 })();

@@ -72,6 +72,45 @@ class T(unittest.TestCase):
         self.assertEqual(app.sniff_media(b"\xff\xd8\xff\xe0" + b"0" * 12), ("jpg", "image"))
         self.assertEqual(app.sniff_media(b"<svg onload=alert(1)>"), (None, None))
 
+    def test_bluesky_video(self):
+        vid = {"posts": [{
+            "uri": "at://did:plc:v/app.bsky.feed.post/9", "author": {"handle": "mo.bsky.social"},
+            "record": {"text": "Motion reel #gradshow2026"},
+            "embed": {"$type": "app.bsky.embed.video#view", "thumbnail": "https://video.bsky.app/t.jpg",
+                      "playlist": "https://video.bsky.app/watch/did/abc/playlist.m3u8"}}]}
+        app.http_json = lambda url, **kw: vid
+        p = app.fetch_bluesky({}, "gradshow2026")[0]
+        self.assertEqual(p["video_hls"], "https://video.bsky.app/watch/did/abc/playlist.m3u8")
+        self.assertEqual((p["media_type"], p["media_url"]), ("image", "https://video.bsky.app/t.jpg"))  # fallback still
+
+    def test_hls_best_variant(self):
+        master = (b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=640x360\n360p/video.m3u8\n"
+                  b"#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n720p/video.m3u8\n"
+                  b"#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=3840x2160\n2160p/video.m3u8\n")
+        app.http_request = lambda url, **kw: (master, {})
+        self.assertEqual(app.hls_best_variant("https://video.bsky.app/watch/a/playlist.m3u8"),
+                         "https://video.bsky.app/watch/a/720p/video.m3u8")   # largest up to 1080p
+        app.http_request = lambda url, **kw: (b"#EXTM3U\n#EXTINF:4,\nseg0.ts\n", {})
+        self.assertEqual(app.hls_best_variant("https://v/x.m3u8"), "https://v/x.m3u8")  # already a media playlist
+
+    def test_video_copy_or_convert(self):
+        h264 = {"codec_name": "h264", "pix_fmt": "yuv420p", "width": 1920, "height": 1080}
+        self.assertTrue(app.can_copy_video(h264))                                    # Android: trim only
+        self.assertFalse(app.can_copy_video({**h264, "codec_name": "hevc"}))         # iPhone HEVC: convert
+        self.assertFalse(app.can_copy_video({**h264, "width": 3840, "height": 2160}))  # 4K: shrink
+        self.assertFalse(app.can_copy_video({**h264, "side_data_list": [{"rotation": -90}]}))  # sideways phone clip
+        self.assertEqual(app.stream_rotation({"tags": {"rotate": "90"}}), 90)
+
+    def test_video_falls_back_without_ffmpeg(self):
+        app.FFMPEG = None
+        saved = []
+        app.download_media = lambda url, key: (saved.append(url), ("still.jpg", "image"))[1]
+        settings = app.get_settings()
+        app.ingest({"source": "bluesky", "source_id": "vid1", "text": "x #gradshow2026", "media_url": "https://v/t.jpg",
+                    "media_type": "image", "video_hls": "https://video.bsky.app/p.m3u8", "media_count": 1}, settings)
+        self.assertEqual(saved, ["https://v/t.jpg"])
+        self.assertFalse(app.videos_open(settings))   # upload page offers photos only
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

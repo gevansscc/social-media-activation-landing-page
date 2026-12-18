@@ -43,6 +43,9 @@
       n.toggleAttribute("data-zero", !v);
     });
     document.title = (s.pending ? `(${s.pending}) ` : "") + "Moderation · GradWall";
+    const n = s.videos_processing || 0, busy = $("videoBusy");
+    busy.hidden = !n;
+    busy.textContent = n ? `Getting ${n === 1 ? "a video" : n + " videos"} ready. ${n === 1 ? "It appears" : "They appear"} in Pending when done.` : "";
   }
 
   function renderWallState() {
@@ -73,7 +76,9 @@
 
     const m = el("div", "m");
     if (p.media && p.media_type === "video") {
-      const v = el("video"); Object.assign(v, { muted: true, loop: true, playsInline: true, preload: "metadata", src: p.media });
+      const v = el("video"); Object.assign(v, { muted: true, loop: true, playsInline: true, preload: p.poster ? "none" : "metadata", src: p.media });
+      if (p.poster) v.poster = p.poster;
+      m.classList.add("is-video");
       c.onmouseenter = () => v.play().catch(() => {}); c.onmouseleave = () => v.pause();
       m.append(v);
     } else if (p.media) {
@@ -276,7 +281,9 @@
     media.textContent = ""; body.textContent = "";
     media.className = "lb-media" + (p.media ? "" : " textonly");
     if (p.media && p.media_type === "video") {
-      const v = el("video"); Object.assign(v, { src: p.media, controls: true, autoplay: true, muted: true, loop: true }); media.append(v);
+      const v = el("video"); Object.assign(v, { src: p.media, controls: true, autoplay: true, muted: true, loop: true, playsInline: true });
+      if (p.poster) v.poster = p.poster;
+      media.append(v);
     } else if (p.media) {
       const img = new Image(); img.src = p.media; img.alt = ""; media.append(img);
     } else media.append(el("span", null, p.text));
@@ -452,6 +459,7 @@
       if (!statusOnly || $("drawer").hidden) fillForm();
       renderSourceStatus(data.source_status || {});
       renderBlocked(data.blocked_authors || []);
+      $("videoToolsNote").hidden = data.video_tools !== false;
     } catch (e) { toast(e.message, null, true); }
   }
 

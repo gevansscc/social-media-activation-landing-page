@@ -5,9 +5,9 @@ set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST=/opt/gradwall
 
-echo "==> Installing nginx and python3"
+echo "==> Installing nginx, python3 and ffmpeg (for videos)"
 apt-get update -qq
-apt-get install -y -qq nginx python3 curl >/dev/null
+apt-get install -y -qq nginx python3 curl ffmpeg >/dev/null
 
 echo "==> Creating service user and copying files to $DEST"
 id gradwall &>/dev/null || useradd --system --home-dir "$DEST" --shell /usr/sbin/nologin gradwall
