@@ -31,6 +31,8 @@
   let pinTurn = 0;
   let current = null, currentSlide = null, timer = null, busy = false;
   let lastCfgKey = "", tickerKey = "", pendingTicker = null;
+  let moment = null, momentKey = "", momentStart = 0, momentEnd = 0;   // a takeover shown on every screen at once
+  const serverNow = () => Date.now() + (GW.clockOffset || 0);
 
   // ------------------------------------------------------------ layout
   function isPortrait() {
@@ -293,7 +295,7 @@
   }
 
   async function advance() {
-    if (busy) return;
+    if (busy || moment) return;
     busy = true;
     clearTimeout(timer);
     try {
@@ -389,7 +391,25 @@
       if (p && !before.has(p.id)) { t.classList.add("enter"); t.style.animationDelay = i * 80 + "ms"; }
       box.append(t);
     }
-    $("count").textContent = total ? `${total} ${total === 1 ? "post" : "posts"} shared` : "";
+    countTo(total);
+  }
+
+  // The live counter: when the count goes up, the number ticks up to it.
+  let shownCount = null, countAnim = 0;
+  function countTo(n) {
+    const node = $("count");
+    const label = v => v ? `${v} ${v === 1 ? "post" : "posts"} shared` : "";
+    if (shownCount === null || n <= shownCount) { shownCount = n; node.textContent = label(n); return; }
+    const from = shownCount, t0 = performance.now(), ms = Math.min(1600, 300 + (n - from) * 120);
+    shownCount = n;
+    cancelAnimationFrame(countAnim);
+    node.classList.add("bump");
+    const step = t => {
+      const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+      node.textContent = label(Math.round(from + (n - from) * e));
+      if (k < 1) countAnim = requestAnimationFrame(step); else node.classList.remove("bump");
+    };
+    countAnim = requestAnimationFrame(step);
   }
 
   function renderTicker() {
@@ -431,6 +451,142 @@
     pendingTicker = setTimeout(build, Math.max(0, left - 30));
   }
 
+  // ------------------------------------------------------------ moments (takeovers)
+  // The server schedules each moment a few seconds ahead; every screen starts and ends it at the same instant
+  // by the server's clock, so a room full of screens changes together.
+  function scheduleMoment(t) {
+    const key = t ? t.id + ":" + (t.ends_at || "") : "";
+    if (key === momentKey) return;
+    momentKey = key;
+    clearTimeout(momentStart); clearTimeout(momentEnd);
+    if (!t) { if (moment) endMoment(); return; }
+    const now = serverNow();
+    if (t.ends_at && now >= t.ends_at) { if (moment) endMoment(); return; }
+    if (!moment || moment.id !== t.id) momentStart = setTimeout(() => beginMoment(t), Math.max(0, t.starts_at - now));
+    if (t.ends_at) momentEnd = setTimeout(endMoment, Math.max(0, t.ends_at - now));
+  }
+
+  function quietHero() {
+    clearTimeout(timer);
+    if (!currentSlide) return;
+    currentSlide.querySelectorAll("video").forEach(v => v.pause());
+    currentSlide.querySelectorAll(".voice").forEach(v => v._audio.pause());
+  }
+
+  function cleanMoment(box) {
+    box.querySelectorAll("video").forEach(v => { v.pause(); v.removeAttribute("src"); v.load(); });
+    box.querySelectorAll(".voice").forEach(stopVoice);
+  }
+
+  async function beginMoment(t) {
+    const box = $("moment");
+    const prev = moment;
+    moment = t;
+    quietHero();
+    const inner = await buildMoment(t);
+    if (moment !== t) return;               // replaced or ended while loading
+    if (prev) cleanMoment(box);
+    box.className = "moment m-" + t.kind;
+    box.textContent = "";
+    box.append(inner);
+    box.hidden = false;
+    fitMoment(box);
+    box.animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }],
+      { duration: 650, easing: "cubic-bezier(.75,0,.25,1)" });
+    const vid = box.querySelector("video");
+    if (vid) {
+      vid.currentTime = 0;
+      if (SOUND) {
+        vid.muted = false; vid.loop = false;
+        vid.onended = () => { vid.muted = true; vid.loop = true; vid.play().catch(() => {}); };   // sound once, then loop quietly
+      }
+      vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+    }
+    const voice = box.querySelector(".voice");
+    if (voice) startVoice(voice, 0);
+    if (t.kind === "milestone") celebrate(box, t.n);
+  }
+
+  async function endMoment() {
+    const box = $("moment");
+    if (!moment) return;
+    moment = null;
+    clearTimeout(momentStart); clearTimeout(momentEnd);
+    await box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500, fill: "forwards" }).finished.catch(() => {});
+    if (moment) return;                     // a new one began meanwhile
+    cleanMoment(box);
+    box.hidden = true; box.textContent = ""; box.getAnimations().forEach(a => a.cancel());
+    if (currentSlide) currentSlide.querySelectorAll("video").forEach(v => v.play().catch(() => {}));
+    advance();
+  }
+
+  async function buildMoment(t) {
+    const wrap = el("div", "m-inner");
+    const eyebrow = el("p", "m-eyebrow");
+    eyebrow.append(el("span", null, cfg ? cfg.title : ""), el("span", "m-tag", "#" + (cfg ? cfg.hashtag : "")));
+    if (t.kind === "message") {
+      wrap.append(eyebrow, el("h2", "m-head", t.title));
+      if (t.text) wrap.append(el("p", "m-sub", t.text));
+    } else if (t.kind === "post" && t.post) {
+      const slide = await buildSlide(Object.assign({}, t.post, { _isNew: false }));
+      const frame = el("div", "m-frame");
+      frame.append(slide);
+      wrap.append(eyebrow, frame);
+    } else if (t.kind === "afterglow") {
+      const text = el("div", "m-ag-text");
+      text.append(el("p", "m-kicker", "The afterglow"), el("h2", "m-head", "Relive the show"),
+        el("p", "m-sub", t.line || ""), el("p", "m-url", (t.url || "").replace(/^https?:\/\//, "").replace(/\/$/, "")));
+      const qr = el("div", "m-qr");
+      qr.innerHTML = qrSvg(t.url || "", "#0c0c0c", "#ffffff");
+      wrap.append(eyebrow, text, qr);
+    } else if (t.kind === "milestone") {
+      const num = el("p", "m-num", "0");
+      wrap.append(eyebrow, num, el("p", "m-what", "posts on the wall"), el("p", "m-thanks", "Thank you for sharing the show"));
+      wrap.append(el("div", "confetti"));
+    }
+    return wrap;
+  }
+
+  function fitMoment(box) {
+    const head = box.querySelector(".m-message .m-head, .m-head");
+    if (head && box.classList.contains("m-message")) {
+      let lo = 60, hi = isPortrait() ? 260 : 300;
+      head.style.overflowWrap = "normal";   // measure whole words: never break SPEECHES into SPEECHE / S
+      while (hi - lo > 2) {
+        const mid = (lo + hi) / 2;
+        head.style.fontSize = mid + "px";
+        (head.scrollHeight <= (isPortrait() ? 1000 : 600) && head.scrollWidth <= head.clientWidth) ? lo = mid : hi = mid;
+      }
+      head.style.fontSize = lo + "px";
+      head.style.overflowWrap = "";         // a single huge word at the floor size may still break
+    }
+    const slide = box.querySelector(".m-frame .slide");
+    if (slide) fitQuote(slide);
+  }
+
+  function celebrate(box, n) {
+    const num = box.querySelector(".m-num"), t0 = performance.now(), ms = 1800;
+    const step = t => {
+      const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 4);
+      num.textContent = Math.round(n * e);
+      if (k < 1 && moment) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    const conf = box.querySelector(".confetti");
+    const w = isPortrait() ? 1080 : 1920, h = isPortrait() ? 1920 : 1080;
+    for (let i = 0; i < 70; i++) {
+      const bit = el("i");
+      const size = 10 + Math.random() * 26;
+      bit.style.cssText = `left:${Math.random() * w}px;width:${size}px;height:${size * (Math.random() < .5 ? 1 : .4)}px;` +
+        `background:${["var(--accent)", "var(--ink)", "var(--accent)", "var(--muted)"][i % 4]}`;
+      conf.append(bit);
+      bit.animate([
+        { transform: `translate(0, -80px) rotate(0deg)` },
+        { transform: `translate(${(Math.random() - .5) * 300}px, ${h + 120}px) rotate(${(Math.random() - .5) * 1080}deg)` },
+      ], { duration: 3200 + Math.random() * 3800, delay: Math.random() * 2400, easing: "cubic-bezier(.3,.1,.6,1)", fill: "both" });
+    }
+  }
+
   // ------------------------------------------------------------ data
   function apply(data, fromCache) {
     cfg = data.config;
@@ -457,28 +613,37 @@
     renderTicker();
     renderThumbs();
 
+    scheduleMoment(cfg.paused ? null : data.takeover || null);
+
     const currentGone = current && !ids.has(current);         // un-approved: take it down now
     const idle = !current && posts.length && !cfg.paused;
     const toEmpty = current && (cfg.paused || !posts.length);
     if (currentGone || idle || toEmpty || !currentSlide) advance();
   }
 
+  let lastTag = null, lastData = null;
   async function poll() {
     try {
-      const r = await fetch("/api/wall", {
-        cache: "no-cache",
-        headers: {
-          "X-Screen-Name": screenName,
-          "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : ""),
-          "X-Screen-Size": `${screen.width}x${screen.height}`,
-          "X-Screen-Showing": current || "",
-        },
-      });
-      if (!r.ok) throw new Error(r.status);
+      const sent = Date.now();
+      const headers = {
+        "X-Screen-Name": screenName,
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : ""),
+        "X-Screen-Size": `${screen.width}x${screen.height}`,
+        "X-Screen-Showing": moment ? "moment" : current || "",
+      };
+      if (lastTag && lastData) headers["If-None-Match"] = lastTag;
+      // We revalidate ourselves rather than through the browser cache: on a 304, Chromium 87
+      // (BrightSign) hands back the cached response with its OLD X-Server-Time, and moments start late.
+      const r = await fetch("/api/wall", { cache: "no-store", headers });
+      if (r.status !== 304 && !r.ok) throw new Error(r.status);
       // Display Pis have no battery clock; trust the server's time for "5 min ago".
-      const served = Date.parse(r.headers.get("Date") || "");
-      if (served) GW.clockOffset = served - Date.now();
-      const data = await r.json();
+      // X-Server-Time is in milliseconds, so moments start together on every screen (to within the network delay).
+      const ms = Number(r.headers.get("X-Server-Time")), got = Date.now();
+      const served = ms || Date.parse(r.headers.get("Date") || "");
+      if (served) GW.clockOffset = served - (ms ? (sent + got) / 2 : got);
+      if (r.status === 304) { apply(JSON.parse(lastData), false); return; }   // a fresh copy, as before
+      const text = await r.text(), data = JSON.parse(text);
+      lastTag = r.headers.get("ETag"); lastData = text;
       apply(data, false);
       try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch (e) { /* storage full: fine */ }
     } catch (e) {

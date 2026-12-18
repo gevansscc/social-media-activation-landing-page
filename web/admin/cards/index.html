@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Afterglow QR cards</title>
+<link rel="stylesheet" href="/assets/base.css">
+<style id="pageRule">@page { size: letter; margin: 0; }</style>
+<style>
+  html { background: #2a2927; color: #f3f1ec; font: 15px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; }
+  [hidden] { display: none !important; }
+  .bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 14px 24px;
+    background: #0c0c0c; border-bottom: 1px solid #333; }
+  .bar h1 { margin: 0 12px 0 0; font-size: 17px; }
+  .bar label { display: flex; align-items: center; gap: 8px; color: #c9c6bf; }
+  .bar select, .bar input[type=number] { font: inherit; color: inherit; background: #1b1b1a; border: 1px solid #3a3936; border-radius: 6px; padding: 6px 8px; }
+  .bar input[type=number] { width: 64px; }
+  .bar button { margin-left: auto; font: inherit; font-weight: 700; border: 0; border-radius: 8px; padding: 9px 18px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
+  .bar button:disabled { opacity: .4; cursor: default; }
+  .warn { margin: 18px 24px 0; padding: 12px 14px; border-radius: 8px; background: #2b1d05; border: 1px solid #6b4d12; color: #ffd98a; }
+  .warn a { color: inherit; }
+  .hint { margin: 10px 24px 0; color: #8d8a84; font-size: 13px; }
+  #sheets { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 28px 0 60px; }
+
+  /* one printed page */
+  .sheet { width: var(--pw); height: var(--ph); background: #fff; box-shadow: 0 10px 40px rgba(0,0,0,.45); display: grid; place-content: center;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .grid { display: grid; grid-template-columns: repeat(var(--cols), var(--cw)); grid-auto-rows: var(--ch); }
+  .gap .grid { gap: .25in; }
+
+  /* a card: sizes in em, so one design scales from business card to poster */
+  .card { --bg: #fff; --ink: #0c0c0c; --muted: #6b6862; position: relative; overflow: hidden; background: var(--bg); color: var(--ink);
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 1.6em; padding: 1.8em 1.9em; font-size: var(--fs); }
+  .dark .card { --bg: #0c0c0c; --ink: #f3f1ec; --muted: #a29f98; }
+  .cut .card { outline: .5pt dashed #b9b6b0; outline-offset: -.25pt; }
+  .text { min-width: 0; display: flex; flex-direction: column; height: 100%; justify-content: center; }
+  .eyebrow { margin: 0 0 .8em; font: 500 .85em/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .kicker { margin: 0 0 .3em; font: 700 .85em/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+  .tag { margin: 0; font-weight: 850; font-stretch: 62%; line-height: .82; text-transform: uppercase; white-space: nowrap; width: max-content; }
+  .tag .hash { color: var(--accent); }
+  .line { margin: .9em 0 0; font-size: 1.15em; line-height: 1.25; }
+  .url { margin: .7em 0 0; font: 500 .9em/1.25 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .qr { width: var(--qr); height: var(--qr); background: #fff; }
+  .dark .qr { padding: .5em; border-radius: .6em; }
+  .qr svg { display: block; width: 100%; height: 100%; }
+  .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: .45em; background: var(--accent); }
+  /* the poster: stacked */
+  .poster .card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; gap: 2.4em 0; padding: 3em; }
+  .poster .stripe { width: auto; height: .8em; right: 0; bottom: auto; }
+
+  @media print {
+    html, body { background: none; }
+    .bar, .warn, .hint { display: none !important; }
+    #sheets { display: block; padding: 0; }
+    .sheet { box-shadow: none; break-after: page; }
+    .sheet:last-child { break-after: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Afterglow QR cards</h1>
+  <label>Format <select id="format">
+    <option value="cards">Cards, 3.5 × 2 in (10 a page)</option>
+    <option value="postcards">Postcards, 6 × 4 in (2 a page)</option>
+    <option value="poster">Poster (1 a page)</option>
+  </select></label>
+  <label>Paper <select id="paper"><option value="letter">US Letter</option><option value="a4">A4</option></select></label>
+  <label>Style <select id="style"><option value="light">Light (office printers)</option><option value="dark">Dark</option></select></label>
+  <label><input type="checkbox" id="cut" checked> Cut lines</label>
+  <label>Pages <input type="number" id="pages" min="1" max="50" value="1"></label>
+  <button type="button" id="print">Print</button>
+</div>
+<p class="warn" id="warn" hidden>Add the afterglow web address in the admin page (Settings › Afterglow) first. The QR code needs to know where the afterglow will be.</p>
+<p class="hint">Print at 100% (actual size), not "fit to page". Test-scan one before printing a stack, and again once the afterglow is online.</p>
+<div id="sheets"></div>
+
+<script src="/assets/qrcode.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+(() => {
+  "use strict";
+  const { el, qrSvg, setAccent } = GW;
+  const $ = id => document.getElementById(id);
+  const PAPER = { letter: ["8.5in", "11in"], a4: ["210mm", "297mm"] };
+  // cols × rows, card width/height, base type size and QR size for each format
+  const FORMAT = {
+    cards: { cols: 2, rows: 5, cw: "3.5in", ch: "2in", fs: "6.6pt", qr: "1.32in", gap: false },
+    postcards: { cols: 1, rows: 2, cw: "6in", ch: "4in", fs: "11pt", qr: "2.6in", gap: true },
+    poster: { cols: 1, rows: 1, cw: "7.4in", ch: "9.8in", fs: "18pt", qr: "4.6in", gap: false },
+  };
+  let s = null;
+
+  function card() {
+    const c = el("div", "card");
+    c.append(el("i", "stripe"));
+    const t = el("div", "text");
+    t.append(el("p", "eyebrow", s.title || ""), el("p", "kicker", "The afterglow"));
+    const tag = el("p", "tag"); tag.append(el("span", "hash", "#"), (s.hashtag || "").toUpperCase());
+    t.append(tag);
+    if (s.afterglow_card_line) t.append(el("p", "line", s.afterglow_card_line));
+    t.append(el("p", "url", (s.afterglow_url || "").replace(/^https?:\/\//, "").replace(/\/$/, "")));
+    const q = el("div", "qr");
+    q.innerHTML = qrSvg(s.afterglow_url || "", "#0c0c0c", "#ffffff");
+    c.append(t, q);
+    return c;
+  }
+
+  // Fit the hashtag to the width it has (measured once; every card is the same).
+  function fitTags() {
+    const first = document.querySelector(".card .tag");
+    if (!first) return;
+    const box = first.parentElement;
+    first.style.fontSize = "100px";
+    const size = Math.min(100 * box.clientWidth / first.scrollWidth, box.clientHeight * 0.5);
+    document.querySelectorAll(".card .tag").forEach(t => { t.style.fontSize = size + "px"; });
+  }
+
+  function render() {
+    if (!s) return;
+    const f = FORMAT[$("format").value], [pw, ph] = PAPER[$("paper").value];
+    $("pageRule").textContent = `@page { size: ${$("paper").value}; margin: 0; }`;
+    const root = document.documentElement.style;
+    root.setProperty("--pw", pw); root.setProperty("--ph", ph);
+    root.setProperty("--cols", f.cols); root.setProperty("--cw", f.cw); root.setProperty("--ch", f.ch);
+    root.setProperty("--fs", f.fs); root.setProperty("--qr", f.qr);
+    document.body.className = [$("style").value, $("cut").checked ? "cut" : "", f.gap ? "gap" : "", $("format").value].join(" ");
+    const box = $("sheets");
+    box.textContent = "";
+    const pages = Math.max(1, Math.min(50, Number($("pages").value) || 1));
+    for (let p = 0; p < pages; p++) {
+      const sheet = el("div", "sheet"), grid = el("div", "grid");
+      for (let i = 0; i < f.cols * f.rows; i++) grid.append(card());
+      sheet.append(grid); box.append(sheet);
+    }
+    document.fonts.ready.then(fitTags);
+  }
+
+  ["format", "paper", "style", "cut", "pages"].forEach(id => $(id).addEventListener("input", render));
+  $("print").onclick = () => print();
+
+  fetch("/api/admin/settings", { cache: "no-store" }).then(r => r.json()).then(d => {
+    s = d.settings;
+    setAccent(s.accent);
+    document.title = `#${s.hashtag} afterglow QR cards`;
+    const ok = /^https?:\/\/\S+$/.test(s.afterglow_url || "");
+    $("warn").hidden = ok;
+    $("print").disabled = !ok;
+    if (!/^en-(US|CA)$/.test(navigator.language)) $("paper").value = "a4";   // US Letter only in the US and Canada
+    render();
+  });
+})();
+</script>
+</body>
+</html>

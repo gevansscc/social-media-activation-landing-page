@@ -26,6 +26,7 @@
     <button class="ghost screens-btn" id="screensBtn" title="Every wall display that has checked in">
       <i></i><span>Screens</span>
     </button>
+    <button class="ghost" id="momentBtn" title="Put one thing on every screen at once">Moment</button>
     <button class="wall-state" id="pauseBtn" title="Hide every post from the wall at once">
       <i></i><span>Wall is live</span>
     </button>
@@ -56,6 +57,8 @@
 
 <div class="banner" id="sourceBanner" hidden></div>
 <div class="banner info" id="videoBusy" role="status" hidden></div>
+<div class="banner moment" id="momentBanner" role="status" hidden><span id="momentText"></span>
+  <button type="button" class="no" id="momentEnd">End now</button></div>
 
 <main class="grid" id="grid" aria-live="polite"></main>
 <p class="empty" id="empty" hidden></p>
@@ -78,6 +81,37 @@
     <tbody id="screensBody"></tbody>
   </table>
   <div class="screens-foot"><button type="button" class="ghost" id="forgetScreens">Clear list</button></div>
+</dialog>
+
+<dialog id="momentDlg" class="moment-dlg">
+  <button class="close" data-close aria-label="Close">×</button>
+  <form id="momentForm">
+    <h2>A moment on every screen</h2>
+    <p class="hint">Every screen switches to this at the same moment, about 7 seconds after you start it, and goes back to
+      the posts when it ends. Use it for speeches, awards, last call, or to send everyone to the afterglow.</p>
+    <fieldset class="kinds">
+      <label><input type="radio" name="kind" value="message" checked> A message
+        <span class="hint">big type in the accent colour</span></label>
+      <label id="kindPostRow" hidden><input type="radio" name="kind" value="post"> This post
+        <span class="hint" id="kindPostText"></span></label>
+      <label><input type="radio" name="kind" value="afterglow"> The afterglow QR code
+        <span class="hint" id="kindAgHint">a big QR code to the afterglow website</span></label>
+      <label><input type="radio" name="kind" value="milestone"> Celebrate the count
+        <span class="hint">the milestone animation with today's count</span></label>
+    </fieldset>
+    <div id="msgFields">
+      <label>Headline <input name="title" maxlength="120" placeholder="Speeches start now"></label>
+      <label>Smaller line <span class="hint">optional</span> <input name="text" maxlength="240" placeholder="Gather in the main gallery"></label>
+    </div>
+    <label>For <select name="minutes">
+      <option value="0">Until I end it</option>
+      <option value="1">1 minute</option>
+      <option value="5" selected>5 minutes</option>
+      <option value="15">15 minutes</option>
+      <option value="30">30 minutes</option>
+    </select></label>
+    <div class="moment-acts"><button type="submit" class="ok">Put it on every screen</button></div>
+  </form>
 </dialog>
 
 <dialog id="keys" class="keys">
@@ -124,6 +158,11 @@
       <label>Upload link <span class="hint">used only when no upload Wi-Fi is set</span>
         <input name="submit_url" placeholder="http://gradshow.internal/submit/"></label>
       <label>Message while the wall is hidden <input name="pause_message" placeholder="Back in a moment"></label>
+      <label class="switch"><input type="checkbox" name="milestones_on"> Celebrate milestones on every screen</label>
+      <label>Milestones <span class="hint">counts of posts on the wall</span>
+        <input name="milestones" placeholder="25, 50, 100, 200"></label>
+      <p class="hint">When the count on the wall reaches one, every screen shows a short celebration with the number,
+        once per milestone. If a moment is on, it waits until the moment ends.</p>
     </section>
 
     <section>
@@ -217,6 +256,11 @@
       <p class="hint">They're credited and link to the original post. They're public already, but they belong to the people who made them.</p>
       <label class="switch"><input type="checkbox" name="afterglow_noindex"> Ask search engines not to list it</label>
       <label>Message at the top <textarea name="afterglow_note" rows="3" maxlength="600"></textarea></label>
+      <label>Afterglow web address <span class="hint">where you'll publish it, for the QR codes</span>
+        <input name="afterglow_url" type="url" placeholder="https://yourschool.edu/gradshow2026/"></label>
+      <label>Line on the QR cards <input name="afterglow_card_line" maxlength="140"></label>
+      <p class="hint">The QR code works as soon as the afterglow is online at that address, so you can print the cards
+        before the show. <a href="/admin/cards/" target="_blank">Print QR cards ↗</a> · Show it on every screen with <b>Moment</b>.</p>
       <div class="afterglow-box">
         <p id="agStatus" class="status"></p>
         <div class="afterglow-acts">

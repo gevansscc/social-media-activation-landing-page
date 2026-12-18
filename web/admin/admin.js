@@ -45,6 +45,7 @@
     document.title = (s.pending ? `(${s.pending}) ` : "") + "Moderation · GradWall";
     const n = s.videos_processing || 0, busy = $("videoBusy");
     busy.hidden = !n;
+    renderMoment(s.takeover);
     busy.textContent = n ? `Getting ${n === 1 ? "an upload" : n + " uploads"} ready (video or voice message). ${n === 1 ? "It appears" : "They appear"} in Pending when done.` : "";
   }
 
@@ -137,6 +138,7 @@
     if (p.status !== "rejected") btn("no", "Reject", "R", () => moderate(p.id, "rejected"));
     if (p.status === "approved") btn("pin" + (p.pinned ? " on" : ""), p.pinned ? "Pinned" : "Pin", "P", () => togglePin(p.id));
     if (p.status !== "pending") btn("ghost", "To pending", "U", () => moderate(p.id, "pending"));
+    if (p.status === "approved") btn("small wide", "Show on all screens", null, () => openMoment(p));
     if (p.status === "approved" && agEligible(p))
       btn("small wide", p.archive_hide ? "Put back in afterglow" : "Leave out of afterglow", null, () => toggleAfterglow(p.id));
     if (p.author_handle && p.source !== "submit") btn("small wide", "Block this author", null, () => blockAuthor(p));
@@ -522,6 +524,55 @@
       toast("Settings saved. The wall updates within a few seconds.");
       setTimeout(() => loadSettings(true), 5000);
     } catch (err) { toast(err.message, null, true); $("saveMsg").textContent = err.message; }
+  };
+
+  // ------------------------------------------------------------ moments
+  const mform = $("momentForm");
+  let momentPost = null;
+  function renderMoment(t) {
+    const b = $("momentBanner");
+    b.hidden = !t;
+    if (!t) return;
+    const when = t.starts_in > 0 ? `starting in ${t.starts_in} s` :
+      t.ends_in == null ? "until you end it" : t.ends_in > 90 ? `${Math.round(t.ends_in / 60)} min left` : `${Math.max(0, t.ends_in)} s left`;
+    $("momentText").textContent = `On every screen: ${t.label} (${when})`;
+  }
+  function syncMomentForm() {
+    const kind = mform.elements.kind.value;
+    $("msgFields").hidden = kind !== "message";
+    mform.elements.title.required = kind === "message";
+    mform.elements.minutes.disabled = kind === "milestone";
+  }
+  function openMoment(post) {
+    momentPost = post || null;
+    $("kindPostRow").hidden = !post;
+    if (post) {
+      $("kindPostText").textContent = (post.author_name || post.author_handle || "Guest") + (post.text ? ": " + post.text.slice(0, 80) : "");
+      mform.elements.kind.value = "post";
+    } else if (mform.elements.kind.value === "post") mform.elements.kind.value = "message";
+    const url = settings && settings.afterglow_url;
+    $("kindAgHint").textContent = url ? `a big QR code to ${url}` : "add the afterglow web address in Settings › Afterglow first";
+    syncMomentForm();
+    $("momentDlg").showModal();
+  }
+  mform.addEventListener("change", syncMomentForm);
+  $("momentBtn").onclick = () => openMoment(null);
+  mform.onsubmit = async e => {
+    e.preventDefault();
+    const f = mform.elements, kind = f.kind.value;
+    const body = { kind, minutes: Number(f.minutes.value) };
+    if (kind === "message") Object.assign(body, { title: f.title.value, text: f.text.value });
+    if (kind === "post" && momentPost) body.post_id = momentPost.id;
+    try {
+      const data = await api("/api/admin/takeover", body);
+      renderStats(data.stats);
+      $("momentDlg").close();
+      toast("On every screen in about 7 seconds");
+    } catch (err) { toast(err.message, null, true); }
+  };
+  $("momentEnd").onclick = async () => {
+    try { const data = await api("/api/admin/takeover/end", {}); renderStats(data.stats); toast("Ending on every screen in a few seconds"); }
+    catch (err) { toast(err.message, null, true); }
   };
 
   // ------------------------------------------------------------ afterglow

@@ -215,3 +215,16 @@ fieldset:has(legend input:not(:checked)) > :not(legend):not(.hint):not(.status) 
 .meta .ag { color: var(--accent); }
 .meta .ag.off { color: var(--muted); text-decoration: line-through; }
 .meta .ag.no { color: var(--muted); }
+
+/* moments */
+.banner.moment { display: flex; align-items: center; gap: 14px; background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.banner.moment button { margin-left: auto; background: var(--on-accent); color: var(--accent); border-color: var(--on-accent); font-weight: 700; }
+.banner.moment button:hover { filter: brightness(1.4); }
+.moment-dlg { width: min(560px, 94vw); padding: 26px 28px; }
+.moment-dlg h2 { margin: 0 0 8px; }
+.moment-dlg form { display: flex; flex-direction: column; gap: 14px; }
+.moment-dlg label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.kinds { gap: 4px; }
+.kinds label { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-weight: 600; padding: 6px 0; }
+.kinds .hint { flex-basis: 100%; padding-left: 26px; font-weight: 400; }
+.moment-acts { display: flex; justify-content: flex-end; }

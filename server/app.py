@@ -75,6 +75,11 @@ DEFAULT_SETTINGS = {
     "afterglow_social": True,   # include approved hashtag posts from the social networks (credited, linked)
     "afterglow_noindex": True,  # ask search engines not to list the afterglow
     "afterglow_note": "Thank you to everyone who came, shared and said something kind. This is what you made.",
+    "afterglow_url": "",        # where the afterglow is published: for the QR cards and the afterglow moment
+    "afterglow_card_line": "Relive the show: every photo, video and voice message.",
+    # Milestones: every screen celebrates when the count of posts on the wall reaches one of these
+    "milestones_on": True,
+    "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60},
@@ -441,6 +446,7 @@ def db_init():
             CREATE INDEX IF NOT EXISTS posts_status ON posts(status, created_at);
 
             CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT);
+            CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS blocked_authors (
                 source TEXT, handle TEXT, created_at TEXT, PRIMARY KEY (source, handle)
             );
@@ -453,6 +459,19 @@ def db_init():
             DB.execute("ALTER TABLE posts ADD COLUMN archive_ok INTEGER")
         if "archive_hide" not in cols:
             DB.execute("ALTER TABLE posts ADD COLUMN archive_hide INTEGER NOT NULL DEFAULT 0")
+        DB.commit()
+
+
+def state_get(key, default=None):
+    """Small pieces of live state (the current moment, milestones), kept apart from the settings form."""
+    with DB_LOCK:
+        row = DB.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else default
+
+
+def state_set(key, value):
+    with DB_LOCK:
+        DB.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)", (key, json.dumps(value)))
         DB.commit()
 
 
@@ -871,6 +890,100 @@ def build_afterglow():
         AFTERGLOW_LOCK.release()
 
 
+# ---------------------------------------------------------------- moments: something on every screen at once
+
+# Every wall checks in every 5 seconds, so a moment is scheduled this far ahead: by then every screen
+# has heard about it, and they all switch at the same instant (each wall knows the server's clock).
+TAKEOVER_LEAD = 7
+TAKEOVER_KINDS = ("message", "post", "afterglow", "milestone")
+TAKEOVER_LOCK = threading.Lock()
+
+
+def approved_count():
+    with DB_LOCK:
+        return DB.execute("SELECT COUNT(*) FROM posts WHERE status='approved'").fetchone()[0]
+
+
+def parse_milestones(text):
+    out = set()
+    for part in re.split(r"[,\s]+", text or ""):
+        if part.isdigit() and 0 < int(part) <= 1000000:
+            out.add(int(part))
+    return sorted(out)
+
+
+def check_milestones():
+    """After moderation: if the count on the wall reached a milestone it hadn't reached before, celebrate it."""
+    s = get_settings()
+    if not s.get("milestones_on"):
+        return
+    n = approved_count()
+    with TAKEOVER_LOCK:
+        done = set(state_get("milestones_done", []))
+        hit = [m for m in parse_milestones(s.get("milestones")) if m <= n and m not in done]
+        if hit:
+            state_set("milestones_done", sorted(done | set(hit)))
+            state_set("milestone_pending", max(hit))   # several at once (bulk approve): celebrate the biggest
+
+
+def start_takeover(spec, seconds=None):
+    now = time.time()
+    t = dict(spec, id=secrets.token_hex(6), starts_at=round(now + TAKEOVER_LEAD, 3),
+             ends_at=round(now + TAKEOVER_LEAD + seconds, 3) if seconds else None, created_at=now_iso())
+    state_set("takeover", t)
+    return t
+
+
+def current_takeover(settings):
+    """The moment now showing or about to start (None if none). A waiting milestone starts once the screens are free."""
+    with TAKEOVER_LOCK:
+        t = state_get("takeover")
+        now = time.time()
+        if t and t.get("ends_at") and now > t["ends_at"]:
+            t = None
+            state_set("takeover", None)
+        if t and t["kind"] == "post":
+            with DB_LOCK:
+                row = DB.execute("SELECT status FROM posts WHERE id=?", (t.get("post_id"),)).fetchone()
+            if not row or row["status"] != "approved":   # taken off the wall: the moment ends with it
+                t = None
+                state_set("takeover", None)
+        if not t and not settings["paused"]:
+            pending = state_get("milestone_pending")
+            if pending:
+                state_set("milestone_pending", None)
+                t = start_takeover({"kind": "milestone", "n": pending}, seconds=12)
+        return t
+
+
+def takeover_for_wall(t, settings):
+    if not t:
+        return None
+    out = {k: t.get(k) for k in ("id", "kind", "title", "text", "n")}
+    out["starts_at"] = int(t["starts_at"] * 1000)
+    out["ends_at"] = int(t["ends_at"] * 1000) if t.get("ends_at") else None
+    if t["kind"] == "post":
+        with DB_LOCK:
+            row = DB.execute("SELECT * FROM posts WHERE id=?", (t["post_id"],)).fetchone()
+        if not row:
+            return None
+        out["post"] = public_post(row)
+    if t["kind"] == "afterglow":
+        out["url"] = settings.get("afterglow_url", "")
+        out["line"] = settings.get("afterglow_card_line", "")
+    return out
+
+
+def takeover_admin():
+    t = state_get("takeover")
+    if not t or (t.get("ends_at") and time.time() > t["ends_at"]):
+        return None
+    label = {"message": lambda: f'Message: "{t.get("title", "")}"', "post": lambda: "A post",
+             "afterglow": lambda: "The afterglow QR code", "milestone": lambda: f'Celebrating {t.get("n")} posts'}[t["kind"]]()
+    return {"kind": t["kind"], "label": label, "starts_in": max(0, round(t["starts_at"] - time.time())),
+            "ends_in": round(t["ends_at"] - time.time()) if t.get("ends_at") else None, "post_id": t.get("post_id")}
+
+
 # ---------------------------------------------------------------- HTTP
 
 SUBMIT_HITS = {}  # ip -> [timestamps]
@@ -919,6 +1032,7 @@ class Handler(BaseHTTPRequestHandler):
             tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
             if self.headers.get("If-None-Match") == tag:
                 self.send_response(304)
+                self.send_header("X-Server-Time", str(int(time.time() * 1000)))
                 self.send_header("ETag", tag)
                 self.end_headers()
                 return
@@ -926,6 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Server-Time", str(int(time.time() * 1000)))   # the walls sync moments to this
         if etag:
             self.send_header("ETag", tag)
         self.end_headers()
@@ -1027,6 +1142,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(admin_settings_payload())
         if key == ("POST", "/api/admin/settings"):
             return self.api_save_settings()
+        if key == ("POST", "/api/admin/takeover"):
+            return self.api_takeover()
+        if key == ("POST", "/api/admin/takeover/end"):
+            return self.api_takeover_end()
         if key == ("GET", "/api/admin/afterglow"):
             return self.send_json(afterglow_status())
         if key == ("POST", "/api/admin/afterglow"):
@@ -1062,16 +1181,19 @@ class Handler(BaseHTTPRequestHandler):
                 rows = DB.execute("SELECT * FROM posts WHERE status='approved' ORDER BY created_at DESC LIMIT 200").fetchall()
                 total = DB.execute("SELECT COUNT(*) FROM posts WHERE status='approved'").fetchone()[0]
             posts = [public_post(r) for r in rows]
-        self.record_screen(posts)
-        return self.send_json({"config": cfg, "posts": posts, "total": total}, etag=True)
+        takeover = None if s["paused"] else takeover_for_wall(current_takeover(s), s)
+        self.record_screen(posts, takeover)
+        return self.send_json({"config": cfg, "posts": posts, "total": total, "takeover": takeover}, etag=True)
 
-    def record_screen(self, posts):
+    def record_screen(self, posts, takeover=None):
         """Each wall polls every few seconds and says who it is in headers, so staff can see every screen."""
         h = self.headers
         ip = self.client_ip()
         name = (h.get("X-Screen-Name") or "").strip()[:40] or ip
         showing_id = (h.get("X-Screen-Showing") or "")[:200]
         showing = next((p for p in posts if p["id"] == showing_id), None)
+        if showing_id == "moment" and takeover:
+            showing = {"author_handle": "", "author_name": "the moment on every screen"}
         key = f"{name}|{ip}"
         prev = SCREENS.get(key, {})
         SCREENS[key] = {
@@ -1252,6 +1374,8 @@ class Handler(BaseHTTPRequestHandler):
             if not cur.rowcount:
                 raise ApiError(404, "Post not found")
             row = DB.execute("SELECT * FROM posts WHERE id=?", (pid,)).fetchone()
+        if body.get("status") == "approved":
+            check_milestones()
         return self.send_json({"post": admin_post(row), "stats": stats()})
 
     def api_bulk(self):
@@ -1264,6 +1388,8 @@ class Handler(BaseHTTPRequestHandler):
             DB.executemany("UPDATE posts SET status=?, moderated_at=?, pinned=CASE WHEN ?='approved' THEN pinned ELSE 0 END WHERE id=?",
                            [(status, now_iso(), status, i) for i in ids])
             DB.commit()
+        if status == "approved":
+            check_milestones()
         return self.send_json({"ok": True, "stats": stats()})
 
     def api_block(self, block):
@@ -1285,7 +1411,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_json()
         cur = get_settings()
         for k in ("title", "tagline", "pause_message", "submit_url", "blocked_words", "accent",
-                  "guest_wifi_ssid", "guest_wifi_password", "afterglow_note"):
+                  "guest_wifi_ssid", "guest_wifi_password", "afterglow_note", "afterglow_url", "afterglow_card_line",
+                  "milestones"):
             if k in body:
                 cur[k] = str(body[k])[:2000]
         if "hashtag" in body:
@@ -1303,7 +1430,12 @@ class Handler(BaseHTTPRequestHandler):
         for k, lo, hi in (("rotate_seconds", 3, 120), ("poll_seconds", 15, 3600)):
             if k in body:
                 cur[k] = max(lo, min(hi, int(body[k])))
-        for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex"):
+        cur["afterglow_url"] = cur["afterglow_url"].strip()
+        if cur["afterglow_url"] and not re.match(r"^https?://[^\s<>\"]+$", cur["afterglow_url"]):
+            raise ApiError(400, "The afterglow address must start with https:// (or http://)")
+        if "milestones" in body:
+            cur["milestones"] = ", ".join(str(m) for m in parse_milestones(cur["milestones"]))
+        for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex", "milestones_on"):
             if k in body:
                 cur[k] = bool(body[k])
         for src, fields in (body.get("sources") or {}).items():
@@ -1333,6 +1465,53 @@ class Handler(BaseHTTPRequestHandler):
             POLL_NOW.set()
         return self.send_json(admin_settings_payload())
 
+    def api_takeover(self):
+        body = self.read_json()
+        kind = body.get("kind")
+        if kind not in TAKEOVER_KINDS:
+            raise ApiError(400, "Unknown kind of moment")
+        try:
+            minutes = max(0, min(240, float(body.get("minutes") or 0)))
+        except (TypeError, ValueError):
+            raise ApiError(400, "Minutes must be a number") from None
+        s = get_settings()
+        spec = {"kind": kind}
+        if kind == "message":
+            title = str(body.get("title", "")).strip()[:120]
+            if not title:
+                raise ApiError(400, "Write the headline for the screens")
+            spec.update(title=title, text=str(body.get("text", "")).strip()[:240])
+        elif kind == "post":
+            pid = str(body.get("post_id", ""))
+            with DB_LOCK:
+                row = DB.execute("SELECT status FROM posts WHERE id=?", (pid,)).fetchone()
+            if not row or row["status"] != "approved":
+                raise ApiError(400, "Only a post that's on the wall can go on every screen")
+            spec["post_id"] = pid
+        elif kind == "afterglow":
+            if not re.match(r"^https?://\S+$", s.get("afterglow_url", "")):
+                raise ApiError(400, "Add the afterglow's web address in Settings › Afterglow first")
+        elif kind == "milestone":
+            spec["n"] = approved_count()
+            minutes = minutes or 0.2
+        if s["paused"]:
+            raise ApiError(409, "The wall is hidden right now. Bring it back first (the \"Wall is hidden: resume\" button), then start the moment.")
+        with TAKEOVER_LOCK:
+            start_takeover(spec, seconds=minutes * 60 if minutes else None)
+        return self.send_json({"takeover": takeover_admin(), "stats": stats()})
+
+    def api_takeover_end(self):
+        with TAKEOVER_LOCK:
+            t = state_get("takeover")
+            now = time.time()
+            if t:
+                if t["starts_at"] > now:
+                    state_set("takeover", None)          # not started yet: just cancel it
+                else:                                     # end it on every screen at the same moment
+                    t["ends_at"] = min(t.get("ends_at") or 1e12, now + TAKEOVER_LEAD)
+                    state_set("takeover", t)
+        return self.send_json({"takeover": takeover_admin(), "stats": stats()})
+
     def send_afterglow_zip(self):
         s = afterglow_status()
         if not s["ready"]:
@@ -1354,7 +1533,7 @@ class Handler(BaseHTTPRequestHandler):
     def route_static(self, path):
         if path in ("/", ""):
             return self.redirect("/display/")
-        if path in ("/admin", "/display", "/submit", "/listen", "/admin/afterglow"):
+        if path in ("/admin", "/display", "/submit", "/listen", "/admin/afterglow", "/admin/cards"):
             return self.redirect(path + "/")
         if path.startswith("/admin/afterglow/"):
             # Preview of the last afterglow build (behind the moderator password, like the rest of /admin).
@@ -1398,7 +1577,7 @@ def stats():
     out = {"pending": 0, "approved": 0, "rejected": 0}
     out.update({r["status"]: r["n"] for r in rows})
     out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"],
-               videos_processing=VIDEO_JOBS["queued"])
+               videos_processing=VIDEO_JOBS["queued"], takeover=takeover_admin())
     return out
 
 

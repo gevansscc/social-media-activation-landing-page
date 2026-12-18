@@ -228,6 +228,8 @@ Tested in Chromium 87, the oldest browser engine BrightSign OS 9 uses (newer pla
 - Open Edge, type `http://gradshow.internal/listen/` (with the `http://`), and make it full screen. For the wall instead: `http://gradshow.internal/display/?name=Surface%20Hub`.
 - The Hub may close idle sessions or return to its home screen after a while. Ask IT for its session and sleep timeouts, and check on it during the show.
 
+Moments and milestone celebrations (section 5) reach the BrightSign players like any other wall, together with the projector. They don't go to the listening station, so the Surface Hub carries on playing voice messages.
+
 ### C. Walk test (do this at the venue, with the crowd's path in mind)
 
 1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
@@ -269,7 +271,8 @@ The wall picks its layout from the screen shape. To force one, add `?layout=port
 - **New approved posts jump the queue** and carry a "Just posted" badge.
 - **Pinned** posts come round about every fourth slide.
 - If you un-approve the post on screen, it comes down within about 5 seconds.
-- "Up next" thumbnails, a running count, and a ticker of recent captions along the bottom.
+- "Up next" thumbnails, a ticker of recent captions along the bottom, and a **live count** ("128 posts shared") that ticks up in the accent colour as you approve posts.
+- **Milestones:** when the count reaches 25, 50, 100 and so on, every screen celebrates together for 12 seconds (the number counting up and a burst of confetti), then goes back to the posts. Each milestone happens once. Choose the numbers, or turn it off, in **Settings › The wall**. If several are passed at once (a bulk approve), only the biggest is celebrated, and a celebration waits until any moment you've started (section 5) has ended.
 - With no approved posts, the wall shows a "Your post could be here" invitation.
 
 ## 5. Moderating during the show
@@ -286,6 +289,21 @@ Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password
 - **Screens** (top right) turns red if a wall stops checking in, and shows what every screen is displaying right now.
 - **Leave out of afterglow** (on cards under **On the wall**) keeps a post off the archive site without taking it off the wall (section 9). Cards say **✦ afterglow** if a post will go in, and **show only** if the guest asked for it not to be kept.
 - **Wall is live** (top right) is the panic button. One click hides every post and the wall shows only the title card. Click again to resume.
+
+### Moments: one thing on every screen at once
+
+**Moment** (top right) puts one thing on every wall screen together, for a set time or until you end it:
+
+- **A message**: a headline and an optional line in your accent colour, full screen ("Speeches start now", "Last call: the show closes at 9").
+- **A post**: on any card under **On the wall**, click **Show on all screens**. A video plays with sound once on a sound screen, then loops silently; a voice message plays on sound screens.
+- **The afterglow QR code**: "Relive the show" with a big QR code people scan from across the room, so they can find the archive later (section 9). Needs the afterglow's web address in Settings.
+- **A celebration** of the current count, the same as a milestone.
+
+Choose how long (1, 5, 15 or 30 minutes, or until you end it) and click **Put it on every screen**. The screens all switch about **7 seconds later, together**: each screen sets its timing by the server's clock, so they change within a few milliseconds of each other however far apart they are. An orange bar across the admin page shows what's on; **End now** takes it down, again on every screen together, 7 seconds later.
+
+- Moments go to the walls (`/display/`), not the listening station.
+- If the wall is hidden (**Wall is hidden: resume**), bring it back before starting a moment.
+- Un-approving the post that's on every screen ends its moment straight away.
 
 ## 6. Where posts come from
 
@@ -418,6 +436,15 @@ It's a plain folder of files with no server code, so you can put it on any web h
 3. Click **Preview ↗** to check it, then **Download .zip**.
 4. Unzip it and upload the `afterglow` folder to your web host, with `index.html` at the top. For GitHub Pages, put the folder's contents in a repository and turn on Pages in its settings; for Netlify, drag the folder onto app.netlify.com/drop.
 
+### Telling people about it: QR cards and the afterglow moment
+
+Before the show, decide where the afterglow will live and put its address in **Settings › Afterglow › Afterglow web address** (for example `https://yourschool.edu/gradshow2026/`). It doesn't need to be online yet: the codes just need to point to the right place by the time people scan them.
+
+- **Printable cards:** click **Print QR cards** under that setting (or open `/admin/cards/`). Choose business cards (3.5 × 2 in, 10 a page), postcards (6 × 4 in, 2 a page) or a poster, on US Letter or A4, light (better on office printers) or dark, with or without cut lines, and how many pages. Print at **100% / actual size**, not "fit to page". Scan one with a phone before printing the stack. Put them by the exit, on the plinths, in the goodie bags. The line under the hashtag is **Line on the QR cards** in the same settings.
+- **On every screen:** **Moment › The afterglow QR code** (section 5) shows it big on the walls; a good moment for the last half hour.
+
+Once the afterglow is online, scan a card again to be sure.
+
 If someone asks for their post to come down later, use **Leave out of afterglow** and build again, or delete its `<article>` from `index.html` and its files from `media/` (the folder's `README.txt` explains).
 
 **From the command line** (with the server running or stopped; it only reads the database):
@@ -468,6 +495,7 @@ server/afterglow.py        builds the afterglow archive site (also runs from the
 server/afterglow_site/     the afterglow page's CSS and script
 web/display/               the wall (HTML/CSS/JS)
 web/admin/                 moderation page
+web/admin/cards/           printable afterglow QR cards
 web/submit/                phone upload page (photos, videos, voice messages)
 web/listen/                listening station for voice messages
 web/assets/                shared CSS, helpers, fonts, QR generator (qrcode-generator, MIT)
@@ -481,5 +509,5 @@ deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx s
 install.sh                 one-step Pi installer (no Docker)
 Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
 docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh
-tests/test_sources.py      parser tests (python3 tests/test_sources.py)
+tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
 ```

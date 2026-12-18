@@ -13,6 +13,7 @@
   The wall. Fixed-size stage (1920x1080 or 1080x1920) scaled to fit the screen.
   URL options:  ?layout=landscape | ?layout=portrait   force an orientation
                 ?cursor=1                              keep the mouse pointer visible
+                ?sound=1                               play voice messages and video sound on this screen
 -->
 <div id="stage" class="stage landscape">
   <header class="head">
@@ -40,6 +41,8 @@
   <footer class="ticker"><div class="ticker-track" id="ticker"></div></footer>
 
   <div class="wipe" id="wipe"></div>
+
+  <div class="moment" id="moment" hidden></div>
 
   <div class="paused" id="paused" hidden>
     <p class="eyebrow" id="pTitle"></p>

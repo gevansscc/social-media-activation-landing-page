@@ -174,5 +174,63 @@ class T(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(out, summary["zip"])))
 
 
+    def _fresh(self, n_approved, milestones="5, 10, 25"):
+        app.db_init()
+        app.DB.execute("DELETE FROM posts"); app.DB.execute("DELETE FROM state"); app.DB.commit()
+        s = dict(app.get_settings(), milestones=milestones, milestones_on=True, paused=False)
+        app.save_settings(s)
+        for i in range(n_approved):
+            app.ingest({"source": "submit", "source_id": f"m{i}", "text": "hi", "created_at": "2026-05-01T18:00:00Z"}, s, fetch_media=False)
+        app.DB.execute("UPDATE posts SET status='approved'"); app.DB.commit()
+        return s
+
+    def test_parse_milestones(self):
+        self.assertEqual(app.parse_milestones("50, 25 25,x, 0, -3 100"), [25, 50, 100])
+        self.assertEqual(app.parse_milestones(""), [])
+
+    def test_milestone_celebrates_the_biggest_once(self):
+        s = self._fresh(12)                                   # bulk approve passed 5 and 10 at once
+        app.check_milestones()
+        t = app.current_takeover(s)
+        self.assertEqual((t["kind"], t["n"]), ("milestone", 10))
+        self.assertAlmostEqual(t["starts_at"] - app.time.time(), app.TAKEOVER_LEAD, delta=1)
+        app.state_set("takeover", None)
+        app.check_milestones()                                # same count again: no second party
+        self.assertIsNone(app.current_takeover(s))
+
+    def test_milestone_waits_for_a_moment_and_a_paused_wall(self):
+        s = self._fresh(6)
+        msg = app.start_takeover({"kind": "message", "title": "Speeches"}, seconds=60)
+        app.check_milestones()
+        self.assertEqual(app.current_takeover(s)["id"], msg["id"])     # the message keeps the screens
+        app.state_set("takeover", dict(msg, ends_at=app.time.time() - 1))
+        self.assertIsNone(app.current_takeover(dict(s, paused=True)))  # paused: it keeps waiting
+        self.assertEqual(app.current_takeover(s)["n"], 5)               # then it runs
+
+    def test_milestones_off(self):
+        s = self._fresh(30)
+        app.save_settings(dict(s, milestones_on=False))
+        app.check_milestones()
+        self.assertIsNone(app.current_takeover(s))
+
+    def test_post_moment_ends_when_unapproved(self):
+        s = self._fresh(1, milestones="")
+        app.start_takeover({"kind": "post", "post_id": "submit:m0"}, seconds=None)
+        wall = app.takeover_for_wall(app.current_takeover(s), s)
+        self.assertEqual(wall["post"]["id"], "submit:m0")
+        self.assertIsNone(wall["ends_at"])                    # "until I end it"
+        app.DB.execute("UPDATE posts SET status='rejected'"); app.DB.commit()
+        self.assertIsNone(app.current_takeover(s))
+
+    def test_afterglow_moment_carries_the_url(self):
+        s = self._fresh(0, milestones="")
+        s = dict(s, afterglow_url="https://example.edu/show/")
+        t = app.start_takeover({"kind": "afterglow"}, seconds=60)
+        wall = app.takeover_for_wall(t, s)
+        self.assertEqual(wall["url"], "https://example.edu/show/")
+        self.assertEqual(wall["starts_at"], int(t["starts_at"] * 1000))
+        self.assertEqual(app.takeover_admin()["label"], "The afterglow QR code")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
