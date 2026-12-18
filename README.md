@@ -8,6 +8,7 @@ A live, moderated "living billboard" for the graphic design grad show. It runs o
 | **Moderation** | `http://<pi>/admin/` | Staff. Password protected. Approve, reject or pin posts, and change settings |
 | **Phone upload** | `http://<pi>/submit/` | Guests who scan the QR code on the wall |
 | **Listening station** | `http://<pi>/listen/` | A screen with headphones where guests hear the voice messages (optional) |
+| **Afterglow** | built from the admin page after the show | A website of everything from the show, to put online or hand out (section 9) |
 
 **Nothing appears on the wall until a person approves it.**
 
@@ -202,6 +203,31 @@ sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passph
 
 **Smart TVs or signage players** can also show the wall: join them to the show Wi-Fi and open `http://gradshow.internal/display/?name=Lobby%20TV` (add `&layout=portrait` if needed, and `&sound=1` for sound). If one can't find that name (some TVs ignore the network's DNS), use `http://10.42.0.1/display/...` instead.
 
+### B2. BrightSign players and the Surface Hub
+
+The pages need nothing installed on a screen: any player with a modern web browser can show them. Every screen, whatever it is, joins the **staff** Wi-Fi (GradShow-Wall), never the upload Wi-Fi.
+
+**A good split for four screens:** the projector shows the wall with sound (`&sound=1`); the two BrightSign screens show the wall silently, landscape or portrait; the Surface Hub, which is a touch screen with good speakers, is the listening station (`/listen/`), where guests tap a voice message to hear it.
+
+**BrightSign** (in BrightAuthor:connected):
+
+1. **Network:** in the player's setup (Setup › Network, or when you make its setup files), choose Wi-Fi, the staff network name and passphrase, and leave addresses on DHCP. A player without Wi-Fi needs a cable to a switch port on the staff network; the access point's own spare port is often on the upload network or the VLAN trunk, so check before you plug in.
+2. **Presentation:** make a presentation at the screen's resolution (1920×1080, or set **Display orientation: Portrait** for the vertical screens). Add an **HTML5** (web page) state with a **URL**:
+   - landscape: `http://gradshow.internal/display/?name=BrightSign%201`
+   - portrait: `http://gradshow.internal/display/?name=BrightSign%202&layout=portrait`
+3. **In the HTML5 state's options:** turn on **local storage** (the wall keeps the latest posts, so it shows them straight after a reboot) and leave **mouse/touch** off. Leave the video options at their defaults (hardware video "HWZ" off), so the wall's captions and transitions draw over videos.
+4. **Sound:** leave `&sound=1` off unless that BrightSign is the one screen with speakers in its space.
+5. Publish it to the player, then check it appears under **Screens** in the admin page.
+
+Tested in Chromium 87, the oldest browser engine BrightSign OS 9 uses (newer players and updates move to Chromium 110 or 120). Players on older BrightSign OS versions haven't been tested: update the player's OS first if you can. BrightSign players decode H.264 video and AAC sound in hardware, which is what the Pi converts everything to.
+
+**Microsoft Surface Hub:**
+
+- The browser is Microsoft Edge. On a Surface Hub running **Teams Rooms**, Edge is off until your IT team turns it on (it needs a Teams Rooms Pro licence), and it runs as a private session that clears itself when someone taps **End session**. A Surface Hub 2S still on **Windows 10 Team** has Edge too, but that system no longer gets updates.
+- The Hub is usually managed by IT. Ask them to let it join the staff Wi-Fi (Settings › Network & Internet), or bring its cable to the staff network.
+- Open Edge, type `http://gradshow.internal/listen/` (with the `http://`), and make it full screen. For the wall instead: `http://gradshow.internal/display/?name=Surface%20Hub`.
+- The Hub may close idle sessions or return to its home screen after a while. Ask IT for its session and sleep timeouts, and check on it during the show.
+
 ### C. Walk test (do this at the venue, with the crowd's path in mind)
 
 1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
@@ -258,6 +284,7 @@ Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password
 - **Select all** plus "Approve selected" or "Reject selected" for bulk actions.
 - **Block this author** rejects everything they've posted and anything they post later.
 - **Screens** (top right) turns red if a wall stops checking in, and shows what every screen is displaying right now.
+- **Leave out of afterglow** (on cards under **On the wall**) keeps a post off the archive site without taking it off the wall (section 9). Cards say **✦ afterglow** if a post will go in, and **show only** if the guest asked for it not to be kept.
 - **Wall is live** (top right) is the panic button. One click hides every post and the wall shows only the title card. Click again to resume.
 
 ## 6. Where posts come from
@@ -360,16 +387,56 @@ Instagram is the hard one. Meta must approve the app for *Instagram Public Conte
 - The moderation page and every moderation API call require the password. The wall and upload page are public on the local network only.
 - Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4, MOV and WebM pictures and videos, and common sound recordings (M4A, MP3, WAV, Ogg, FLAC, AMR) are accepted. Every video and voice message is re-saved by `ffmpeg` without location or other hidden details before anyone sees or hears it.
 - Guests' photos lose their location too: the upload page redraws them before sending.
-- Guest text is always shown as plain text, never as HTML.
+- Guest text is always shown as plain text, never as HTML, here and in the afterglow.
+- **Nothing guests upload goes online unless they ask.** The upload page has a separate tick box, off unless they tick it, for keeping their post in the afterglow after the show (section 9).
 - The Pi keeps only what guests type in, and the post text, name, photo or video from the social networks. Voice messages are recordings of people's voices: delete them after the show unless guests agreed to more.
 
-**After the show**: back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos, videos and voice messages). To wipe and start fresh:
+**After the show**: build the afterglow first (section 9), then back up or delete `/opt/gradwall/data/`. It holds `gradwall.db` (all posts and settings) and `media/` (all photos, videos and voice messages). To wipe and start fresh:
 
 ```bash
 sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p /opt/gradwall/data/media && sudo chown -R gradwall:gradwall /opt/gradwall/data && sudo systemctl start gradwall
 ```
 
-## 9. Troubleshooting
+## 9. After the show: the afterglow
+
+The afterglow is a website of the show: the hashtag huge in your accent colour, a thank-you message, the counts, and every photo, video, voice message and note in the order they arrived. It has filters (photos, videos, voice, words), plays voice messages with their waveforms, opens anything full screen, and has a **Slideshow** button that replays the whole show (voice messages and videos with sound). It works on phones.
+
+It's a plain folder of files with no server code, so you can put it on any web host (a school web server, GitHub Pages, Netlify, Cloudflare Pages) or hand it out on a USB stick: opening `index.html` from the folder works too. It loads nothing from anywhere else: fonts, script and media are all inside it.
+
+**Who goes in:**
+
+- **Guests' uploads, only if they ticked** "Also keep it in the show's online archive after the event" on the upload page. That box is off unless they tick it. Their posts are shown at the show either way.
+- **Hashtag posts from Instagram, Bluesky and Mastodon**, unless you untick that in Settings. They're credited and link to the original. They were posted publicly, but they belong to the people who made them, so consider leaving them out if the afterglow will be public.
+- Only posts that were **on the wall** (approved), minus any you left out with **Leave out of afterglow**.
+
+**Before the show:** in **Settings › Afterglow**, check **Ask guests on the upload page** is on (it is unless you turned it off). Without it, no guest uploads can go in.
+
+**After the show:**
+
+1. In **Settings › Afterglow**, write the message for the top of the page and choose whether search engines may list it (by default they're asked not to). Click **Save settings**.
+2. Click **Build the afterglow**. It takes seconds on a Pi 4 or 5, and about a minute per 100 voice messages on a Pi 2 (an estimate). The status line says how many posts went in and the size.
+3. Click **Preview ↗** to check it, then **Download .zip**.
+4. Unzip it and upload the `afterglow` folder to your web host, with `index.html` at the top. For GitHub Pages, put the folder's contents in a repository and turn on Pages in its settings; for Netlify, drag the folder onto app.netlify.com/drop.
+
+If someone asks for their post to come down later, use **Leave out of afterglow** and build again, or delete its `<article>` from `index.html` and its files from `media/` (the folder's `README.txt` explains).
+
+**From the command line** (with the server running or stopped; it only reads the database):
+
+```bash
+sudo -u gradwall python3 /opt/gradwall/server/afterglow.py
+```
+
+Docker edition:
+
+```bash
+sudo docker exec -u gradwall gradwall python3 /opt/gradwall/server/afterglow.py
+```
+
+Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/afterglow/`. Add `--out <folder>` to write somewhere else (such as a USB stick) and `--no-zip` for just the folder.
+
+**Space:** the build shares files with the Pi's own copies where it can, but the `.zip` is a full copy, about the size of all the media. If the SD card is nearly full, build onto a USB stick with `--out`.
+
+## 10. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -382,6 +449,9 @@ sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p 
 | No sound from the wall | Only screens set up with `--sound` (or `?sound=1`) play sound. Check the Pi's sound output (right-click the speaker icon on its desktop; HDMI or the headphone jack) and the volume, then reload the wall. |
 | A voice message shows the waveform but stays silent | It's on a silent screen, or the browser blocked autoplay. The kiosk allows it; a browser you opened yourself may not, so click once on the page. |
 | Guests can't record a voice message | Check **Allow voice messages** in Settings. Some phones' browsers can't open the recorder: use **choose a recording you already have**. |
+| The wall is blank or broken on a BrightSign | Update the player to the latest BrightSign OS 9. Open the URL on a laptop on the same Wi-Fi to rule out the network. Turn on local storage in the HTML5 state. |
+| The Surface Hub can't open `gradshow.internal` | It isn't on the staff Wi-Fi, or Edge treated the name as a search: type `http://` first. Fallback: `http://10.42.0.1/listen/`. |
+| "Build the afterglow" fails | The message says why. "No space left" means the SD card is full: build onto a USB stick from the command line with `--out`. |
 | No QR code on the wall | Set **QR / upload link** in Settings, and make sure **Show the QR code** and **Upload page** are on. |
 | Phone can't open the upload page | The phone isn't on the show Wi-Fi (it may have fallen back to mobile data or the venue Wi-Fi). Have it join the upload Wi-Fi from the wall's QR code. |
 | A source shows ✕ in Settings | Read the message. "HTTP 401" means a wrong password or token; "Host not found" means the Pi has no internet. |
@@ -394,6 +464,8 @@ sudo systemctl stop gradwall && sudo rm -rf /opt/gradwall/data && sudo mkdir -p 
 
 ```
 server/app.py              backend: API, hashtag polling, SQLite, password check (standard library only)
+server/afterglow.py        builds the afterglow archive site (also runs from the command line)
+server/afterglow_site/     the afterglow page's CSS and script
 web/display/               the wall (HTML/CSS/JS)
 web/admin/                 moderation page
 web/submit/                phone upload page (photos, videos, voice messages)

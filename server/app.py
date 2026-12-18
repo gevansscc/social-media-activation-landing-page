@@ -38,11 +38,14 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import afterglow
+
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 DATA_DIR = Path(os.environ.get("GRADWALL_DATA", ROOT / "data"))
 MEDIA_DIR = DATA_DIR / "media"
 DB_PATH = DATA_DIR / "gradwall.db"
+AFTERGLOW_DIR = DATA_DIR / "afterglow"
 ADMIN_PASSWORD = os.environ.get("GRADWALL_ADMIN_PASSWORD", "")
 USER_AGENT = "GradWall/1.0 (+local grad show social wall)"
 MAX_MEDIA_BYTES = 40 * 1024 * 1024
@@ -67,6 +70,11 @@ DEFAULT_SETTINGS = {
     "guest_wifi_password": "", # shown to guests inside the QR code, so it is not treated as a secret
     "poll_seconds": 60,
     "blocked_words": "",
+    # Afterglow: the static archive site built after the show (server/afterglow.py)
+    "afterglow_ask": True,      # upload page asks guests whether their post may stay in the afterglow
+    "afterglow_social": True,   # include approved hashtag posts from the social networks (credited, linked)
+    "afterglow_noindex": True,  # ask search engines not to list the afterglow
+    "afterglow_note": "Thank you to everyone who came, shared and said something kind. This is what you made.",
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60},
@@ -431,13 +439,30 @@ def db_init():
                 moderated_at TEXT
             );
             CREATE INDEX IF NOT EXISTS posts_status ON posts(status, created_at);
+
             CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT);
             CREATE TABLE IF NOT EXISTS blocked_authors (
                 source TEXT, handle TEXT, created_at TEXT, PRIMARY KEY (source, handle)
             );
             """
         )
+        cols = {c[1] for c in DB.execute("PRAGMA table_info(posts)")}
+        # archive_ok: the guest's answer to "keep it in the afterglow" (1/0; NULL = not asked, e.g. social posts)
+        # archive_hide: a moderator left it out of the afterglow
+        if "archive_ok" not in cols:
+            DB.execute("ALTER TABLE posts ADD COLUMN archive_ok INTEGER")
+        if "archive_hide" not in cols:
+            DB.execute("ALTER TABLE posts ADD COLUMN archive_hide INTEGER NOT NULL DEFAULT 0")
         DB.commit()
+
+
+def in_afterglow(r, settings):
+    """Whether an approved post goes into the afterglow archive."""
+    if r["archive_hide"]:
+        return False
+    if r["source"] == "submit":
+        return r["archive_ok"] == 1
+    return bool(settings.get("afterglow_social", True))
 
 
 def get_settings():
@@ -477,6 +502,7 @@ def admin_post(r):
         "status": r["status"], "flagged": bool(r["flagged"]), "flag_reason": r["flag_reason"] or "",
         "permalink": r["permalink"] or "", "hashtag": r["hashtag"] or "", "author_avatar": r["author_avatar"] or "",
         "fetched_at": r["fetched_at"], "moderated_at": r["moderated_at"], "media_remote": r["media_url"] or "",
+        "archive_ok": r["archive_ok"], "archive_hide": bool(r["archive_hide"]),
     })
     return p
 
@@ -543,14 +569,15 @@ def ingest(item, settings, fetch_media=True):
         cur = DB.execute(
             """INSERT OR IGNORE INTO posts (id, source, source_id, hashtag, author_name, author_handle, author_avatar,
                text, permalink, media_type, media_url, media_local, media_count, created_at, fetched_at,
-               status, flagged, flag_reason, moderated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               status, flagged, flag_reason, moderated_at, archive_ok)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (pid, item["source"], item["source_id"], item.get("hashtag") or settings["hashtag"],
              item.get("author_name", ""), item.get("author_handle", ""), item.get("author_avatar", ""),
              item.get("text", ""), item.get("permalink", ""), media_type if (media_local or item.get("media_url")) else "none",
              item.get("media_url"), media_local, item.get("media_count", 1 if media_local else 0),
              norm_iso(item.get("created_at")), now_iso(), status, flagged, "; ".join(reasons) or None,
-             now_iso() if status == "rejected" else None),
+             now_iso() if status == "rejected" else None,
+             (1 if item["archive_ok"] else 0) if item.get("archive_ok") is not None else None),
         )
         DB.commit()
         return cur.rowcount > 0
@@ -795,6 +822,55 @@ def process_upload(path, item):
         Path(path).unlink(missing_ok=True)
 
 
+# ---------------------------------------------------------------- afterglow (the archive site)
+
+AFTERGLOW = {"state": "idle", "message": "", "summary": None}
+AFTERGLOW_LOCK = threading.Lock()
+
+
+def afterglow_status():
+    st = dict(AFTERGLOW)
+    if st["state"] != "building" and not st["summary"]:
+        saved = AFTERGLOW_DIR / "last-build.json"
+        if saved.is_file():
+            try:
+                st["summary"] = json.loads(saved.read_text())
+            except ValueError:
+                pass
+    s = st["summary"]
+    st["ready"] = bool(s and s.get("zip") and (AFTERGLOW_DIR / s["zip"]).is_file())
+    with DB_LOCK:
+        rows = DB.execute("SELECT * FROM posts WHERE status='approved'").fetchall()
+    settings = get_settings()
+    st["would_include"] = sum(1 for r in rows if in_afterglow(r, settings))
+    st["approved"] = len(rows)
+    return st
+
+
+def build_afterglow():
+    try:
+        settings = get_settings()
+        with DB_LOCK:
+            rows = DB.execute("SELECT * FROM posts WHERE status='approved'").fetchall()
+        AFTERGLOW_DIR.mkdir(exist_ok=True)
+
+        def say(msg):
+            AFTERGLOW["message"] = msg
+        summary = video_job(afterglow.build, rows, settings, MEDIA_DIR, AFTERGLOW_DIR,
+                            lambda r: in_afterglow(r, settings), True, say)
+        for old in AFTERGLOW_DIR.glob("afterglow-*.zip"):
+            if old.name != summary["zip"]:
+                old.unlink(missing_ok=True)
+        (AFTERGLOW_DIR / "last-build.json").write_text(json.dumps(summary))
+        AFTERGLOW.update(state="done", message=f"Built with {summary['posts']} posts", summary=summary)
+        log(f"afterglow built: {summary['posts']} posts, {summary['zip_bytes'] // 1048576} MB")
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        AFTERGLOW.update(state="error", message=f"The afterglow couldn't be built: {e}")
+    finally:
+        AFTERGLOW_LOCK.release()
+
+
 # ---------------------------------------------------------------- HTTP
 
 SUBMIT_HITS = {}  # ip -> [timestamps]
@@ -815,6 +891,7 @@ STATIC_TYPES = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
     ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif",
     ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".m4a": "audio/mp4", ".ico": "image/x-icon", ".json": "application/json",
+    ".txt": "text/plain; charset=utf-8", ".jpeg": "image/jpeg",
 }
 
 
@@ -950,6 +1027,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(admin_settings_payload())
         if key == ("POST", "/api/admin/settings"):
             return self.api_save_settings()
+        if key == ("GET", "/api/admin/afterglow"):
+            return self.send_json(afterglow_status())
+        if key == ("POST", "/api/admin/afterglow"):
+            if not AFTERGLOW_LOCK.acquire(blocking=False):
+                raise ApiError(409, "The afterglow is already being built")
+            AFTERGLOW.update(state="building", message="Starting", summary=None)
+            threading.Thread(target=build_afterglow, daemon=True).start()
+            return self.send_json(afterglow_status(), 202)
+        if key == ("GET", "/api/admin/afterglow/download"):
+            return self.send_afterglow_zip()
         if key == ("POST", "/api/admin/fetch"):
             POLL_NOW.set()
             return self.send_json({"ok": True})
@@ -1008,6 +1095,7 @@ class Handler(BaseHTTPRequestHandler):
             "audio_enabled": audio_open(s),
             "max_audio_seconds": max_audio_seconds(s),
             "max_video_mb": MAX_VIDEO_UPLOAD_BYTES // (1024 * 1024),
+            "afterglow_ask": bool(s.get("afterglow_ask", True)),
         }})
 
     def api_submit(self):
@@ -1045,6 +1133,7 @@ class Handler(BaseHTTPRequestHandler):
             "source": "submit", "source_id": source_id, "author_name": name, "author_handle": handle,
             "text": text, "media_local": media_local, "media_type": kind or "none",
             "media_count": 1 if media_local else 0, "created_at": now_iso(),
+            "archive_ok": bool(body.get("archive")) if s.get("afterglow_ask", True) else None,
         }, s, fetch_media=False)
         return self.send_json({"ok": True})
 
@@ -1097,7 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
             raise
         SUBMIT_HITS[ip] = hits + [time.time()]
         item = {"source": "submit", "source_id": source_id, "author_name": name, "author_handle": handle,
-                "text": text, "media_type": kind, "media_count": 1, "created_at": now_iso()}
+                "text": text, "media_type": kind, "media_count": 1, "created_at": now_iso(),
+                "archive_ok": (self.headers.get("X-Post-Archive") == "1") if s.get("afterglow_ask", True) else None}
         threading.Thread(target=process_upload, args=(path, item), daemon=True).start()
         return self.send_json({"ok": True, "processing": True}, 202)
 
@@ -1151,6 +1241,9 @@ class Handler(BaseHTTPRequestHandler):
         if "pinned" in body:
             sets.append("pinned=?")
             args.append(1 if body["pinned"] else 0)
+        if "archive_hide" in body:
+            sets.append("archive_hide=?")
+            args.append(1 if body["archive_hide"] else 0)
         if not sets:
             raise ApiError(400, "Nothing to change")
         with DB_LOCK:
@@ -1192,7 +1285,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_json()
         cur = get_settings()
         for k in ("title", "tagline", "pause_message", "submit_url", "blocked_words", "accent",
-                  "guest_wifi_ssid", "guest_wifi_password"):
+                  "guest_wifi_ssid", "guest_wifi_password", "afterglow_note"):
             if k in body:
                 cur[k] = str(body[k])[:2000]
         if "hashtag" in body:
@@ -1210,7 +1303,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, lo, hi in (("rotate_seconds", 3, 120), ("poll_seconds", 15, 3600)):
             if k in body:
                 cur[k] = max(lo, min(hi, int(body[k])))
-        for k in ("paused", "show_qr"):
+        for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex"):
             if k in body:
                 cur[k] = bool(body[k])
         for src, fields in (body.get("sources") or {}).items():
@@ -1240,32 +1333,55 @@ class Handler(BaseHTTPRequestHandler):
             POLL_NOW.set()
         return self.send_json(admin_settings_payload())
 
+    def send_afterglow_zip(self):
+        s = afterglow_status()
+        if not s["ready"]:
+            raise ApiError(404, "Build the afterglow first")
+        path = AFTERGLOW_DIR / s["summary"]["zip"]
+        size = path.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 1 << 20)
+
     # ---- static (dev mode, or when not using nginx)
     def route_static(self, path):
         if path in ("/", ""):
             return self.redirect("/display/")
-        if path in ("/admin", "/display", "/submit", "/listen"):
+        if path in ("/admin", "/display", "/submit", "/listen", "/admin/afterglow"):
             return self.redirect(path + "/")
+        if path.startswith("/admin/afterglow/"):
+            # Preview of the last afterglow build (behind the moderator password, like the rest of /admin).
+            if AFTERGLOW_LOCK.locked():
+                raise ApiError(409, "The afterglow is being built. Try again in a moment.")
+            return self.send_file(AFTERGLOW_DIR / "afterglow", path[len("/admin/afterglow/"):] or "index.html")
         if path.startswith("/admin/") or self.serve_static:
             if path.startswith("/media/"):
-                base, rel = MEDIA_DIR, path[len("/media/"):]
-            else:
-                base, rel = WEB_DIR, path.lstrip("/")
-            if rel.endswith("/") or rel == "":
-                rel += "index.html"
-            target = (base / urllib.parse.unquote(rel)).resolve()
-            if base.resolve() in target.parents and target.is_file():
-                data = target.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", STATIC_TYPES.get(target.suffix.lower(), "application/octet-stream"))
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Cache-Control", "no-cache" if target.suffix == ".html" else "public, max-age=3600")
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(data)
-                return
+                return self.send_file(MEDIA_DIR, path[len("/media/"):])
+            return self.send_file(WEB_DIR, path.lstrip("/"))
         raise ApiError(404, "Not found")
+
+    def send_file(self, base, rel):
+        if rel.endswith("/") or rel == "":
+            rel += "index.html"
+        target = (base / urllib.parse.unquote(rel)).resolve()
+        if base.resolve() not in target.parents or not target.is_file():
+            raise ApiError(404, "Not found")
+        self.send_response(200)
+        self.send_header("Content-Type", STATIC_TYPES.get(target.suffix.lower(), "application/octet-stream"))
+        self.send_header("Content-Length", str(target.stat().st_size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-cache" if target.suffix == ".html" else "public, max-age=3600")
+        self.end_headers()
+        if self.command != "HEAD":
+            with open(target, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
 
     def redirect(self, to):
         self.send_response(302)

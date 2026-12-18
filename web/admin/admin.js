@@ -60,7 +60,16 @@
   }
 
   // ------------------------------------------------------------ cards
-  function sig(p) { return [p.status, p.pinned, p.flagged, p.flag_reason, p.media].join("|"); }
+  function sig(p) { return [p.status, p.pinned, p.flagged, p.flag_reason, p.media, p.archive_hide].join("|"); }
+
+  // Afterglow: can this post go in the archive at all (guest said yes, or a social post)?
+  function agEligible(p) { return p.source !== "submit" ? !!(settings && settings.afterglow_social) : p.archive_ok === 1; }
+  function agLabel(p) {
+    if (p.source === "submit" && p.archive_ok === 0) return el("span", "ag no", "show only");
+    if (p.source === "submit" && p.archive_ok == null) return null;
+    if (!agEligible(p)) return null;
+    return p.archive_hide ? el("span", "ag off", "afterglow") : el("span", "ag", "✦ afterglow");
+  }
 
   function buildCard(p) {
     const c = el("article", "card");
@@ -105,6 +114,8 @@
     const meta = el("div", "meta");
     meta.append(el("span", null, SOURCE_LABEL[p.source] || p.source), el("span", null, timeAgo(p.created_at)));
     if (tab === "all" || tab === "flagged") meta.append(el("span", "st st-" + p.status, p.status === "approved" ? "on wall" : p.status));
+    const ag = agLabel(p);
+    if (ag) { ag.title = p.archive_ok === 0 ? "The guest didn't want this kept after the show" : p.archive_hide ? "Left out of the afterglow" : "Goes in the afterglow"; meta.append(ag); }
     if (p.permalink) { const a = el("a", null, "original ↗"); a.href = p.permalink; a.target = "_blank"; a.rel = "noopener noreferrer"; meta.append(a); }
     b.append(meta);
     c.append(b);
@@ -126,6 +137,8 @@
     if (p.status !== "rejected") btn("no", "Reject", "R", () => moderate(p.id, "rejected"));
     if (p.status === "approved") btn("pin" + (p.pinned ? " on" : ""), p.pinned ? "Pinned" : "Pin", "P", () => togglePin(p.id));
     if (p.status !== "pending") btn("ghost", "To pending", "U", () => moderate(p.id, "pending"));
+    if (p.status === "approved" && agEligible(p))
+      btn("small wide", p.archive_hide ? "Put back in afterglow" : "Leave out of afterglow", null, () => toggleAfterglow(p.id));
     if (p.author_handle && p.source !== "submit") btn("small wide", "Block this author", null, () => blockAuthor(p));
     return acts;
   }
@@ -248,6 +261,17 @@
       if (tab === "pinned" && !p.pinned) posts = posts.filter(x => x.id !== id);
       render();
       toast(p.pinned ? "Pinned: it will come round more often" : "Unpinned");
+    } catch (e) { toast(e.message, null, true); }
+  }
+
+  async function toggleAfterglow(id) {
+    const p = posts.find(x => x.id === id);
+    if (!p) return;
+    try {
+      const data = await api("/api/admin/posts/" + encodeURIComponent(id), { archive_hide: !p.archive_hide });
+      Object.assign(p, data.post);
+      render();
+      toast(p.archive_hide ? "Left out of the afterglow" : "Back in the afterglow");
     } catch (e) { toast(e.message, null, true); }
   }
 
@@ -472,7 +496,7 @@
     } catch (e) { toast(e.message, null, true); }
   }
 
-  function openDrawer() { loadSettings(); $("drawer").hidden = false; form.querySelector("input").focus(); }
+  function openDrawer() { loadSettings(); loadAfterglow(); $("drawer").hidden = false; form.querySelector("input").focus(); }
   function closeDrawer() { $("drawer").hidden = true; $("settingsBtn").focus(); }
   $("settingsBtn").onclick = () => $("drawer").hidden ? openDrawer() : closeDrawer();
   $("closeDrawer").onclick = closeDrawer;
@@ -498,6 +522,33 @@
       toast("Settings saved. The wall updates within a few seconds.");
       setTimeout(() => loadSettings(true), 5000);
     } catch (err) { toast(err.message, null, true); $("saveMsg").textContent = err.message; }
+  };
+
+  // ------------------------------------------------------------ afterglow
+  let agTimer = 0;
+  function renderAfterglow(st) {
+    const s = st.summary, msg = $("agStatus");
+    $("agBuild").disabled = st.state === "building";
+    $("agBuild").textContent = st.state === "building" ? "Building…" : s ? "Build it again" : "Build the afterglow";
+    $("agPreview").hidden = $("agDownload").hidden = !st.ready || st.state === "building";
+    msg.className = "status" + (st.state === "error" ? " err" : st.state === "done" ? " ok" : "");
+    if (st.state === "building") msg.textContent = st.message + "…";
+    else if (st.state === "error") msg.textContent = st.message;
+    else if (s) {
+      const c = s.counts, mb = (s.zip_bytes / 1048576).toFixed(s.zip_bytes > 1048576 * 10 ? 0 : 1);
+      const n = (k, one, many) => `${c[k]} ${c[k] === 1 ? one : many}`;
+      msg.textContent = `Last built ${new Date(s.built_at).toLocaleString()}: ${s.posts} posts (${n("photo", "photo", "photos")}, ` +
+        `${n("video", "video", "videos")}, ${n("voice", "voice message", "voice messages")}, ${n("words", "note", "notes")}), ${mb} MB. ` +
+        `${st.would_include} of ${st.approved} posts on the wall would go in now.`;
+    } else msg.textContent = `Not built yet. ${st.would_include} of ${st.approved} posts on the wall would go in.`;
+    clearTimeout(agTimer);
+    if (st.state === "building") agTimer = setTimeout(loadAfterglow, 1500);
+  }
+  async function loadAfterglow() {
+    try { renderAfterglow(await api("/api/admin/afterglow")); } catch (e) { $("agStatus").textContent = e.message; }
+  }
+  $("agBuild").onclick = async () => {
+    try { renderAfterglow(await api("/api/admin/afterglow", {})); } catch (e) { toast(e.message, null, true); loadAfterglow(); }
   };
 
   // ------------------------------------------------------------ boot

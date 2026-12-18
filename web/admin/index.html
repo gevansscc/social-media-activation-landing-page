@@ -206,6 +206,29 @@
       </div>
     </section>
 
+    <section>
+      <h3>Afterglow: the archive after the show</h3>
+      <p class="hint">A website of everything from the show (photos, videos, voice messages and words) that you can put
+        online or hand out on a USB stick. It has the show's title, hashtag and accent colour, and works without this Pi.</p>
+      <label class="switch"><input type="checkbox" name="afterglow_ask"> Ask guests on the upload page</label>
+      <p class="hint">Guests then get a tick box, off unless they tick it: "Also keep it in the online archive after the show".
+        Only their posts with the box ticked go in. With this off, no guest uploads go in.</p>
+      <label class="switch"><input type="checkbox" name="afterglow_social"> Include hashtag posts from Instagram, Bluesky and Mastodon</label>
+      <p class="hint">They're credited and link to the original post. They're public already, but they belong to the people who made them.</p>
+      <label class="switch"><input type="checkbox" name="afterglow_noindex"> Ask search engines not to list it</label>
+      <label>Message at the top <textarea name="afterglow_note" rows="3" maxlength="600"></textarea></label>
+      <div class="afterglow-box">
+        <p id="agStatus" class="status"></p>
+        <div class="afterglow-acts">
+          <button type="button" class="ok" id="agBuild">Build the afterglow</button>
+          <a class="btnlike" id="agPreview" href="/admin/afterglow/" target="_blank" hidden>Preview ↗</a>
+          <a class="btnlike" id="agDownload" href="/api/admin/afterglow/download" hidden>Download .zip</a>
+        </div>
+        <p class="hint">Save settings first. Building again replaces the last one. Leave a post out with
+          <b>Leave out of afterglow</b> on its card under <b>On the wall</b>. See README, section "After the show".</p>
+      </div>
+    </section>
+
     <div class="drawer-foot">
       <span class="save-msg" id="saveMsg"></span>
       <button type="submit" class="ok">Save settings</button>

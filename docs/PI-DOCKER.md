@@ -148,6 +148,7 @@ Run these on the server Pi.
 | Stop / start it | `cd /opt/gradwall && sudo docker compose stop` / `... start` |
 | Change the moderator password | Edit `/etc/gradwall.env` (`sudo nano /etc/gradwall.env`), then `cd /opt/gradwall && sudo docker compose up -d` |
 | Install a new version of GradWall | Copy the new `gradwall` folder over (step 3), then `cd ~/gradwall && sudo ./docker/setup-pi.sh` |
+| Build the afterglow archive site without the admin page | `sudo docker exec -u gradwall gradwall python3 /opt/gradwall/server/afterglow.py` (writes to `/opt/gradwall/data/afterglow/`; README section 9) |
 | Back up posts, photos and settings | `sudo tar czf ~/gradwall-backup-$(date +%F).tgz /opt/gradwall/data /etc/gradwall.env` |
 | Start over with no posts | `cd /opt/gradwall && sudo docker compose down && sudo rm -rf data && sudo docker compose up -d` |
 

@@ -205,3 +205,13 @@ fieldset:has(legend input:not(:checked)) > :not(legend):not(.hint):not(.status) 
 .howto ol { margin: 8px 0 4px; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
 .howto b { color: var(--ink); font-weight: 600; }
 .howto code { font: 12px var(--mono); background: var(--bg); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+
+/* afterglow */
+.afterglow-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.afterglow-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btnlike { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+  text-decoration: none; color: inherit; font-weight: 600; font-size: 14px; }
+.btnlike:hover { border-color: var(--muted); }
+.meta .ag { color: var(--accent); }
+.meta .ag.off { color: var(--muted); text-decoration: line-through; }
+.meta .ag.no { color: var(--muted); }

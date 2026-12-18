@@ -125,6 +125,54 @@ class T(unittest.TestCase):
         self.assertIn("t/12.500", f)                     # fills over exactly the message's length
         self.assertIn("colors=0xff5a1f", app.waveform_gif_filter(3, "not-a-colour"))
 
+    def test_image_size(self):
+        import afterglow, struct, zlib
+        d = tempfile.mkdtemp()
+        def chunk(t, b): return struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 40, 30, 8, 2, 0, 0, 0))
+        gif = b"GIF89a" + struct.pack("<HH", 12, 7) + b"\0" * 10
+        jpg = b"\xff\xd8" + b"\xff\xe0" + struct.pack(">H", 16) + b"\0" * 14 + b"\xff\xc0" + struct.pack(">HBHH", 17, 8, 480, 640) + b"\0" * 12
+        for name, data, size in (("a.png", png, (40, 30)), ("a.gif", gif, (12, 7)), ("a.jpg", jpg, (640, 480))):
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(data)
+            self.assertEqual(tuple(afterglow.image_size(os.path.join(d, name))), size, name)
+        self.assertIsNone(afterglow.image_size(os.path.join(d, "missing.png")))
+
+    def test_afterglow_who_goes_in(self):
+        app.db_init()
+        s = app.get_settings()
+        base = {"text": "hello", "created_at": "2026-05-01T18:00:00Z"}
+        app.ingest(dict(base, source="submit", source_id="yes", archive_ok=True), s, fetch_media=False)
+        app.ingest(dict(base, source="submit", source_id="no", archive_ok=False), s, fetch_media=False)
+        app.ingest(dict(base, source="bluesky", source_id="soc", author_handle="@b"), s, fetch_media=False)
+        app.DB.execute("UPDATE posts SET status='approved'"); app.DB.commit()
+        row = lambda i: app.DB.execute("SELECT * FROM posts WHERE id=?", (i,)).fetchone()  # noqa: E731
+        self.assertTrue(app.in_afterglow(row("submit:yes"), s))
+        self.assertFalse(app.in_afterglow(row("submit:no"), s))           # the guest said no
+        self.assertTrue(app.in_afterglow(row("bluesky:soc"), s))
+        self.assertFalse(app.in_afterglow(row("bluesky:soc"), dict(s, afterglow_social=False)))
+        app.DB.execute("UPDATE posts SET archive_hide=1 WHERE id='submit:yes'"); app.DB.commit()
+        self.assertFalse(app.in_afterglow(row("submit:yes"), s))          # a moderator left it out
+
+    def test_afterglow_page_escapes(self):
+        import afterglow
+        app.db_init()
+        s = app.get_settings()
+        app.ingest({"source": "submit", "source_id": "xss", "archive_ok": True, "created_at": "2026-05-01T18:00:00Z",
+                    "author_name": "<b>Eve</b>", "text": '<img src=x onerror=alert(1)> javascript:alert(1) https://ok.example/?a="1" #tag'},
+                   s, fetch_media=False)
+        app.DB.execute("UPDATE posts SET status='approved' WHERE id='submit:xss'"); app.DB.commit()
+        rows = app.DB.execute("SELECT * FROM posts WHERE id='submit:xss'").fetchall()
+        out = tempfile.mkdtemp()
+        summary = afterglow.build(rows, s, app.MEDIA_DIR, out, lambda r: app.in_afterglow(r, s), make_zip=True)
+        self.assertEqual(summary["counts"]["words"], 1)
+        page = open(os.path.join(out, "afterglow", "index.html"), encoding="utf-8").read()
+        self.assertNotIn("<img src=x", page)
+        self.assertNotIn("<b>Eve</b>", page)
+        self.assertNotIn('href="javascript', page)
+        self.assertIn('href="https://ok.example/?a=&quot;1&quot;"', page)
+        self.assertTrue(os.path.isfile(os.path.join(out, summary["zip"])))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

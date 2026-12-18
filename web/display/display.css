@@ -153,6 +153,8 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 .portrait .next { min-height: 0; }
 .thumb { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--panel); }
 .portrait .thumb { aspect-ratio: auto; }
+/* BrightSign players and other older Chromium (before 88): square thumbs without aspect-ratio. */
+@supports not (aspect-ratio: 1) { .landscape .thumb { height: 146px; } }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb.t-quote { background: var(--accent); color: var(--on-accent); padding: 12px; font-weight: 700; font-stretch: 80%; font-size: 17px; line-height: 1.05; letter-spacing: -.01em; }
 .portrait .thumb.t-quote { font-size: 15px; }

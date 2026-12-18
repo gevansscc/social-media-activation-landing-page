@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/assets/base.css">
 <style>
   html { background: #0c0c0c; color: #f3f1ec; font: 18px/1.4 var(--sans); -webkit-font-smoothing: antialiased; }
-  body { margin: 0; min-height: 100svh; }
+  body { margin: 0; min-height: 100vh; min-height: 100svh; }
   [hidden] { display: none !important; }
   header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px;
     padding: 32px 40px 24px; border-bottom: 1px solid #2a2927; position: sticky; top: 0; background: #0c0c0c; z-index: 2; }
@@ -24,7 +24,9 @@
     border: 2px solid transparent; cursor: pointer; text-align: left; color: inherit; font: inherit; padding: 0; }
   .card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   .card.playing { border-color: var(--accent); }
-  .wave { position: relative; background: #111; aspect-ratio: 3 / 1; }
+  .wave { position: relative; width: 100%; background: #111; aspect-ratio: 3 / 1; }
+  /* BrightSign players and other older Chromium (before 88) have no aspect-ratio. */
+  @supports not (aspect-ratio: 1) { .wave { height: 0; padding-top: 33.333%; } }
   .wave img, .wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
   .body { padding: 16px 18px 18px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; }
   .play { grid-row: span 2; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; }
