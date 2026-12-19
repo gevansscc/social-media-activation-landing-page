@@ -47,6 +47,12 @@ systemctl restart gradwall
 systemctl enable nginx
 systemctl reload nginx || systemctl restart nginx
 
+echo "==> Host helper: set the clock, back up to a USB stick, shut down (from the admin page)"
+install -m 644 "$DEST/deploy/host/gradwall-host.service" "$DEST/deploy/host/gradwall-host.path" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now gradwall-host.path >/dev/null 2>&1
+python3 "$DEST/deploy/host/gradwall-host.py" status || echo "    (the host helper didn't start; see: sudo journalctl -u gradwall-host)"
+
 sleep 1
 IP="$(hostname -I | awk '{print $1}')"
 echo

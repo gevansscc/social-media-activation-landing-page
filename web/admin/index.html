@@ -32,6 +32,7 @@
     </button>
     <button class="ghost" id="fetchBtn" title="Check the social networks now">Fetch now</button>
     <a class="ghost" href="/display/" target="_blank" rel="noopener">Open wall ↗</a>
+    <button class="ghost pi-btn" id="piBtn" title="The server Pi: clock, USB backups, shut down"><i></i><span>Server Pi</span></button>
     <button class="ghost" id="settingsBtn">Settings</button>
   </div>
 </header>
@@ -55,6 +56,9 @@
   <button class="ghost keys-btn" id="keysBtn" title="Keyboard shortcuts">⌨ Keys</button>
 </div>
 
+<div class="banner clock" id="clockBanner" role="alert" hidden><span id="clockText"></span>
+  <button type="button" class="ok" id="clockFix">Set the Pi's clock from this laptop</button>
+  <button type="button" class="ghost" id="clockHide" title="Hide until the next reload">Not now</button></div>
 <div class="banner" id="sourceBanner" hidden></div>
 <div class="banner info" id="videoBusy" role="status" hidden></div>
 <div class="banner moment" id="momentBanner" role="status" hidden><span id="momentText"></span>
@@ -114,6 +118,43 @@
   </form>
 </dialog>
 
+<dialog id="piDlg" class="pi-dlg">
+  <button class="close" data-close aria-label="Close">×</button>
+  <h2>The server Pi</h2>
+  <p class="banner" id="piNoHelper" hidden>The Pi's host helper isn't running, so the buttons here can't work yet. On the server Pi run
+    <code>sudo systemctl enable --now gradwall-host.path</code> (the installers set it up; README, section 3).</p>
+
+  <section>
+    <h3>Clock</h3>
+    <dl class="clocks">
+      <dt>Server Pi</dt><dd id="piTime">-</dd>
+      <dt>This laptop</dt><dd id="laptopTime">-</dd>
+    </dl>
+    <p class="hint" id="clockState"></p>
+    <div class="pi-acts"><button type="button" class="ghost" id="clockFix2">Set the Pi's clock from this laptop</button></div>
+  </section>
+
+  <section>
+    <h3>Backup to a USB stick</h3>
+    <p id="backupState" class="status"></p>
+    <p class="hint">Plug a USB stick (exFAT, 32 GB or more; label it GRADWALL if you like) into the server Pi. Every 10 minutes
+      the Pi copies the database and every photo, video and voice message onto it, into a <code>GradWall-backup</code> folder.
+      The stick can be pulled out between backups. Restoring: the <code>README.txt</code> on the stick says how.</p>
+    <div class="pi-acts"><button type="button" class="ghost" id="backupNow">Back up now</button></div>
+  </section>
+
+  <section>
+    <h3>Shut down</h3>
+    <p class="hint">At the end of the night: the Pi backs up to the stick one last time, then turns off. Pulling the plug
+      without this can damage the SD card. The walls, uploads and this page stop for everyone.</p>
+    <div class="pi-acts" id="offAsk"><button type="button" class="no" id="offBtn">Shut down the Pi…</button></div>
+    <div class="pi-acts confirm" id="offConfirm" hidden><span>Turn off the wall, uploads and moderation now?</span>
+      <button type="button" class="danger" id="offYes">Shut down</button>
+      <button type="button" class="ghost" id="offNo">Cancel</button></div>
+    <p class="status" id="offState" role="status"></p>
+  </section>
+</dialog>
+
 <dialog id="keys" class="keys">
   <button class="close" data-close aria-label="Close">×</button>
   <h2>Keyboard</h2>
@@ -154,7 +195,8 @@
         <label>Upload Wi-Fi password <input name="guest_wifi_password" maxlength="63" placeholder="blank = open network"></label>
       </div>
       <p class="hint">With an upload Wi-Fi name set, the QR code joins guests to that sealed-off network and the upload
-        page opens by itself. setup-hotspot.sh fills these in. Keep the QR off to let only people you give the password to upload.</p>
+        page opens by itself. setup-hotspot.sh fills these in. Keep the QR off to let only people you give the password to upload.
+        <a href="/admin/sign/" target="_blank">Print an upload sign ↗</a> (poster or table tent, with this QR code and the house rules).</p>
       <label>Upload link <span class="hint">used only when no upload Wi-Fi is set</span>
         <input name="submit_url" placeholder="http://gradshow.internal/submit/"></label>
       <label>Message while the wall is hidden <input name="pause_message" placeholder="Back in a moment"></label>

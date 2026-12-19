@@ -1,0 +1,11 @@
+# Started by gradwall-host.path. Runs as root: it sets the clock, mounts the USB stick and powers off.
+# It only acts on the three requests it knows, and never follows links in the app's data folder.
+[Unit]
+Description=GradWall host helper (clock, USB backup, shut down)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/gradwall/deploy/host/gradwall-host.py run
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle

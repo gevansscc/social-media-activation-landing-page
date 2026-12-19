@@ -47,6 +47,7 @@ DATA_DIR = Path(os.environ.get("GRADWALL_DATA", ROOT / "data"))
 MEDIA_DIR = DATA_DIR / "media"
 DB_PATH = DATA_DIR / "gradwall.db"
 AFTERGLOW_DIR = DATA_DIR / "afterglow"
+HOST_DIR = DATA_DIR / "host"                  # requests to, and answers from, deploy/host/gradwall-host.py (root, on the Pi)
 ADMIN_PASSWORD = os.environ.get("GRADWALL_ADMIN_PASSWORD", "")
 USER_AGENT = "GradWall/1.0 (+local grad show social wall)"
 MAX_MEDIA_BYTES = 40 * 1024 * 1024
@@ -1140,6 +1141,11 @@ class Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(url.query)
         if self.is_admin_path(path) and not self.check_auth():
             return
+        if method == "POST" and self.is_admin_path(path) and \
+                not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            # A browser only sends JSON from the admin page itself: another web site can't make the
+            # moderator's browser post here (with its saved password) without the browser asking first.
+            return self.send_json({"error": "Changes must come from the admin page"}, 403)
         try:
             if path.startswith("/api/"):
                 return self.route_api(method, path, qs)
@@ -1203,10 +1209,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(afterglow_status(), 202)
         if key == ("GET", "/api/admin/afterglow/download"):
             return self.send_afterglow_zip()
+        if key == ("GET", "/api/admin/host"):
+            return self.send_json(host_status())
+        if key == ("POST", "/api/admin/host/clock"):
+            return self.api_host_clock()
+        if key == ("POST", "/api/admin/host/backup"):
+            if not helper_ready():
+                raise ApiError(409, NO_HELPER)
+            return self.send_json({**host_status(), "requested": request_backup()}, 202)
+        if key == ("POST", "/api/admin/host/shutdown"):
+            if self.read_json().get("confirm") != "shut down":
+                raise ApiError(400, "Shutting down needs confirming")
+            if not helper_ready():
+                raise ApiError(409, "The Pi can't be shut down from here because its host helper isn't running. "
+                                    "Shut it down from a terminal instead:  sudo shutdown -h now")
+            log("shut down requested from the admin page")
+            return self.send_json({**host_status(), "requested": request_backup("shutdown")}, 202)
         if key == ("POST", "/api/admin/fetch"):
             POLL_NOW.set()
             return self.send_json({"ok": True})
         raise ApiError(404, "Not found")
+
+    def api_host_clock(self):
+        try:
+            laptop = int(self.read_json().get("now"))
+        except (TypeError, ValueError):
+            raise ApiError(400, "Send this laptop's time as now (milliseconds)") from None
+        offset = laptop - int(time.time() * 1000)
+        if abs(offset) < 2000:
+            return self.send_json({**host_status(), "result": {"ok": True, "message": "The clocks already agree."}})
+        if not helper_ready():
+            raise ApiError(409, NO_HELPER)
+        rid = host_request("clock", offset_ms=offset)
+        res = wait_for_host("clock.json", rid, 6)
+        if res is None:
+            res = {"ok": None, "message": "Asked the Pi. It's busy (probably backing up) and will set its clock as soon as it can."}
+        return self.send_json({**host_status(), "result": res})
 
     # ---- public API
     def api_wall(self, qs):
@@ -1658,6 +1696,93 @@ def admin_settings_payload():
             "admin_password_set": bool(ADMIN_PASSWORD), "video_tools": video_tools()}
 
 
+# ---------------------------------------------------------------- the server Pi itself: clock, backups, shut down
+# The app can't do these from its sandbox (or container). It leaves a request in data/host/requests/,
+# and deploy/host/gradwall-host.py, run as root by gradwall-host.path, does the job and writes the result back.
+
+BACKUP_EVERY = 600                     # seconds between automatic backups to the USB stick
+HELPER_FRESH = 2 * BACKUP_EVERY + 120  # the helper answers every backup, so it's "installed" if seen this recently
+CLOCK_TOLERANCE_MS = 90_000            # the admin page warns when the Pi and the laptop disagree by more
+
+
+def snapshot_db():
+    """A consistent copy of the database for the backup (the live file can't be copied mid-write)."""
+    HOST_DIR.mkdir(exist_ok=True)
+    part = HOST_DIR / "snapshot.db.part"
+    part.unlink(missing_ok=True)
+    dst = sqlite3.connect(part)
+    try:
+        with DB_LOCK:
+            DB.backup(dst)
+        dst.execute("PRAGMA journal_mode=DELETE")   # one self-contained file, no -wal beside it
+    finally:
+        dst.close()
+    part.replace(HOST_DIR / "snapshot.db")
+
+
+def host_request(action, **extra):
+    req_dir = HOST_DIR / "requests"
+    req_dir.mkdir(parents=True, exist_ok=True)
+    rid = secrets.token_hex(6)
+    tmp = HOST_DIR / f".request-{rid}"
+    tmp.write_text(json.dumps({"id": rid, "t": int(time.time() * 1000), **extra}))
+    tmp.replace(req_dir / action)   # appears in one piece, so the helper never reads half a request
+    return rid
+
+
+def host_read(name):
+    try:
+        out = json.loads((HOST_DIR / name).read_text())
+        return out if isinstance(out, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def helper_ready():
+    seen = (host_read("helper.json") or {}).get("seen")
+    try:
+        age = time.time() - datetime.fromisoformat(seen).timestamp()
+    except (TypeError, ValueError):
+        return False
+    return age < HELPER_FRESH        # negative after the clock was set back: still fresh
+
+
+def host_status():
+    return {"helper": helper_ready(), "backup": host_read("backup.json"), "clock": host_read("clock.json"),
+            "shutdown": host_read("shutdown.json"),
+            "server_time_ms": int(time.time() * 1000), "backup_every": BACKUP_EVERY,
+            "clock_tolerance_ms": CLOCK_TOLERANCE_MS}
+
+
+def request_backup(action="backup"):
+    snapshot_db()
+    return host_request(action)
+
+
+def backup_loop():
+    time.sleep(60)
+    while True:
+        try:
+            request_backup()
+        except Exception as e:  # noqa: BLE001  (a full SD card must not stop the app)
+            log(f"backup request failed: {e}")
+        time.sleep(BACKUP_EVERY)
+
+
+def wait_for_host(name, rid, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        res = host_read(name)
+        if res and res.get("id") == rid:
+            return res
+        time.sleep(0.25)
+    return None
+
+
+NO_HELPER = ("The Pi's host helper isn't running, so this can't be done from here. "
+             "On the server Pi run:  sudo systemctl enable --now gradwall-host.path")
+
+
 # ---------------------------------------------------------------- demo data
 
 DEMO = [
@@ -1726,6 +1851,7 @@ def main():
     Handler.serve_static = args.static
     if not args.no_poll:
         threading.Thread(target=poller, daemon=True).start()
+    threading.Thread(target=backup_loop, daemon=True).start()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     log(f"GradWall on http://{args.host}:{args.port}  (static={'on' if args.static else 'off'}, "

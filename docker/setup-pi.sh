@@ -101,6 +101,12 @@ if [ "$(docker inspect -f '{{.State.Health.Status}}' gradwall 2>/dev/null)" != h
   echo "GradWall did not come up. Last log lines:"; docker logs --tail 20 gradwall; exit 1
 fi
 
+echo "==> Host helper: set the clock, back up to a USB stick, shut down (from the admin page)"
+install -m 644 "$DEST/deploy/host/gradwall-host.service" "$DEST/deploy/host/gradwall-host.path" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now gradwall-host.path >/dev/null 2>&1
+python3 "$DEST/deploy/host/gradwall-host.py" status || echo "    (the host helper didn't start; see: sudo journalctl -u gradwall-host)"
+
 IP="$(hostname -I | awk '{print $1}')"
 cat <<DONE
 

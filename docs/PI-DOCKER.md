@@ -156,7 +156,8 @@ Run these on the server Pi.
 | Change the moderator password | Edit `/etc/gradwall.env` (`sudo nano /etc/gradwall.env`), then `cd /opt/gradwall && sudo docker compose up -d` |
 | Install a new version of GradWall | Copy the new `gradwall` folder over (step 3), then `cd ~/gradwall && sudo ./docker/setup-pi.sh` |
 | Build the afterglow archive site without the admin page | `sudo docker exec -u gradwall gradwall python3 /opt/gradwall/server/afterglow.py` (writes to `/opt/gradwall/data/afterglow/`; README section 9) |
-| Back up posts, photos and settings | `sudo tar czf ~/gradwall-backup-$(date +%F).tgz /opt/gradwall/data /etc/gradwall.env` |
+| Back up posts, photos and settings | Automatic: a USB stick in the Pi gets a copy every 10 minutes (README, section 3 E). By hand: `sudo tar czf ~/gradwall-backup-$(date +%F).tgz /opt/gradwall/data /etc/gradwall.env` |
+| Is the host helper (clock, backups, shut down) running? | `systemctl status gradwall-host.path`; its last run: `sudo journalctl -u gradwall-host -n 20` |
 | Start over with no posts | `cd /opt/gradwall && sudo docker compose down && sudo rm -rf data && sudo docker compose up -d` |
 
 **Updates:** Raspberry Pi OS Lite doesn't install updates by itself. Keep it that way during show week, so nothing restarts mid-show. A few days before, update the Pi and refresh the container's base image, then test:

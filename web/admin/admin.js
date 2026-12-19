@@ -603,8 +603,148 @@
     try { renderAfterglow(await api("/api/admin/afterglow", {})); } catch (e) { toast(e.message, null, true); loadAfterglow(); }
   };
 
+
+  // ------------------------------------------------------------ the server Pi: clock, backup, shut down
+  let host = null, clockOffset = 0, clockHidden = false, hostTimer = 0;
+  const piNow = () => Date.now() + clockOffset;
+  const fmtTime = ms => new Date(ms).toLocaleString(undefined,
+    { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+  function span(ms) {
+    const s = Math.abs(ms) / 1000;
+    return s < 90 ? Math.round(s) + " seconds" : s < 5400 ? Math.round(s / 60) + " minutes" :
+      s < 172800 ? Math.round(s / 3600) + " hours" : Math.round(s / 86400) + " days";
+  }
+  const clockWrong = () => !!host && Math.abs(clockOffset) > host.clock_tolerance_ms;
+
+  async function loadHost() {
+    clearTimeout(hostTimer);
+    try {
+      const t0 = Date.now(), h = await api("/api/admin/host"), t1 = Date.now();
+      host = h;
+      clockOffset = h.server_time_ms - (t0 + t1) / 2;   // + : the Pi is ahead of this laptop
+      GW.clockOffset = clockOffset;                     // "5 min ago" on the cards follows the Pi too
+      renderHost();
+    } catch (e) { /* the page's other requests already report a lost connection */ }
+    hostTimer = setTimeout(loadHost, $("piDlg").open ? 4000 : 30000);
+  }
+
+  function renderHost() {
+    const h = host, b = h.backup, wrong = clockWrong();
+    const ago = iso => { const s = (piNow() - Date.parse(iso)) / 1000; return s < 60 ? "just now" : span(s * 1000) + " ago"; };
+
+    // the button in the top bar
+    let cls = "", label = "Server Pi";
+    if (wrong) { cls = "pi-bad"; label = "Pi clock is wrong"; }
+    else if (h.helper && !b) { cls = "pi-warn"; label = "Not backed up yet"; }
+    else if (h.helper && !b.ok) { cls = "pi-warn"; label = b.stick ? "Backup failed" : "No backup stick"; }
+    else if (h.helper) { cls = "pi-ok"; label = "Backed up " + ago(b.at); }
+    const btn = $("piBtn");
+    btn.className = "ghost pi-btn " + cls;
+    btn.querySelector("span").textContent = label;
+
+    // the clock warning across the page
+    $("clockBanner").hidden = !wrong || clockHidden;
+    if (wrong) {
+      const which = clockOffset < 0 ? "behind" : "ahead of";
+      $("clockText").textContent = `The Pi's clock says ${fmtTime(piNow())}, ${span(clockOffset)} ${which} this laptop (${fmtTime(Date.now())}). ` +
+        "New posts get the Pi's time, and the afterglow is in that order. If this laptop is right, fix the Pi" +
+        (h.helper ? "." : ": on the server Pi run  sudo date -s '" + new Date().toISOString().slice(0, 19) + "Z'");
+      $("clockFix").hidden = !h.helper;
+    }
+
+    // the dialog
+    $("piNoHelper").hidden = h.helper;
+    renderClocks();
+    $("clockFix2").disabled = !h.helper || Math.abs(clockOffset) < 2000;
+    const st = $("backupState");
+    if (!h.helper) { st.className = "status"; st.textContent = "Backups need the host helper (above)."; }
+    else if (!b) { st.className = "status warn"; st.textContent = "No backup yet. The first one runs a minute after the Pi starts."; }
+    else {
+      st.className = "status " + (b.ok ? "ok" : "warn");
+      st.textContent = (b.ok ? `Last backup ${ago(b.at)}` + (b.stick ? ` to ${b.stick}` : "") + ": " : `${ago(b.at)}: `) + b.message +
+        (b.ok && b.free != null ? ` ${size(b.free)} free on the stick.` : "");
+    }
+    $("backupNow").disabled = !h.helper || backupWaiting;
+    $("offBtn").disabled = !h.helper;
+  }
+  function renderClocks() {
+    if (!host) return;
+    $("piTime").textContent = fmtTime(piNow());
+    $("laptopTime").textContent = fmtTime(Date.now());
+    const off = Math.abs(clockOffset);
+    $("clockState").textContent = off < 2000 ? "The Pi and this laptop agree." :
+      off <= host.clock_tolerance_ms ? `${span(clockOffset)} apart: close enough.` :
+      `${span(clockOffset)} apart. Check which one is right (a phone shows the real time) before setting the Pi's clock.`;
+  }
+  setInterval(() => { if ($("piDlg").open) renderClocks(); }, 1000);
+
+  async function fixClock(btn) {
+    btn.disabled = true;
+    try {
+      const r = await api("/api/admin/host/clock", { now: Date.now() });
+      const res = r.result || {};
+      toast(res.message || "Done", null, res.ok === false);
+    } catch (e) { toast(e.message, null, true); }
+    btn.disabled = false;
+    await loadHost();
+  }
+  $("clockFix").onclick = () => fixClock($("clockFix"));
+  $("clockFix2").onclick = () => fixClock($("clockFix2"));
+  $("clockHide").onclick = () => { clockHidden = true; $("clockBanner").hidden = true; };
+
+  let backupWaiting = false;
+  async function waitForBackup(id, tries) {
+    for (let i = 0; i < tries; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      try { host = await api("/api/admin/host"); } catch (e) { continue; }
+      if (host.backup && host.backup.id === id) return host.backup;
+    }
+    return null;
+  }
+  $("backupNow").onclick = async () => {
+    backupWaiting = true; $("backupNow").disabled = true;
+    $("backupState").className = "status"; $("backupState").textContent = "Backing up…";
+    try {
+      const r = await api("/api/admin/host/backup", {});
+      const done = await waitForBackup(r.requested, 300);
+      toast(done ? done.message : "Still backing up. The first backup of a big show can take a while.", null, done && !done.ok);
+    } catch (e) { toast(e.message, null, true); }
+    backupWaiting = false;
+    loadHost();
+  };
+
+  $("offBtn").onclick = () => { $("offAsk").hidden = true; $("offConfirm").hidden = false; $("offNo").focus(); };
+  $("offNo").onclick = () => { $("offAsk").hidden = false; $("offConfirm").hidden = true; };
+  $("offYes").onclick = async () => {
+    const msg = $("offState");
+    $("offConfirm").hidden = true;
+    try {
+      const r = await api("/api/admin/host/shutdown", { confirm: "shut down" });
+      clearTimeout(hostTimer);
+      msg.className = "status warn"; msg.textContent = "Backing up to the stick one last time, then shutting down…";
+      for (let i = 0; i < 600; i++) {            // up to 20 minutes for a big last backup
+        await new Promise(res => setTimeout(res, 2000));
+        let h;
+        try { h = await api("/api/admin/host"); } catch (e) { break; }   // the Pi has stopped answering: it's going down
+        if (h.backup && h.backup.id === r.requested) msg.textContent = (h.backup.ok ? "Backed up. " : h.backup.message + " ") + "Shutting down…";
+      }
+      msg.className = "status ok";
+      msg.textContent = "The Pi is shutting down. When its green light has stopped flashing (about 20 seconds), it's safe to unplug.";
+    } catch (e) {
+      msg.className = "status err"; msg.textContent = e.message; $("offAsk").hidden = false;
+    }
+  };
+  $("piBtn").onclick = () => {
+    $("offAsk").hidden = false; $("offConfirm").hidden = true;
+    if (host) renderHost();
+    $("piDlg").showModal();
+    loadHost();
+  };
+
   // ------------------------------------------------------------ boot
   loadSettings();
   load();
+  loadHost();
   setInterval(() => loadSettings(true), 30000);
 })();

@@ -282,6 +282,20 @@ Moments and milestone celebrations (section 5) reach the BrightSign players like
 
 In the admin page, **Settings**: set the hashtag, title, tagline and accent colour, and turn on the social sources (section 6). For a busy show, set **Largest video upload** and the access point's per-guest limit as in [docs/NETWORK-TRAFFIC.md](docs/NETWORK-TRAFFIC.md).
 
+**Print the upload signs:** Settings › Upload page › **Print an upload sign** (or open `/admin/sign/`). A poster, or a table tent that folds in half and reads from both sides, on US Letter or A4. Each has the QR code that joins the upload Wi-Fi, the Wi-Fi name and password, three steps, and the house rules: every post is checked by a person, ask before sharing a photo of someone else, and where to ask to have a post taken down (type the place, e.g. "the front desk"). Print at 100% and scan one before putting them out.
+
+### E. The server Pi: clock, backups and shutting down
+
+The **Server Pi** button at the top right of the admin page opens these. They work through a small helper that the installers set up on the Pi (`gradwall-host.path`), because the app itself is locked down and can't touch the clock, a USB stick or the power.
+
+- **Clock.** The Pi has no battery clock (a Pi 5 can have one), so on a closed network it may start up believing it's still the last day it was switched off. The admin page compares the Pi's clock with the laptop's every 30 seconds. If they're more than a minute and a half apart, a red banner shows both times. If the laptop is right (check against a phone), click **Set the Pi's clock from this laptop**. The Pi leaves its clock alone if it's getting the time from the internet.
+- **Backups.** Plug a USB stick into the server Pi: exFAT (any laptop can format one), 32 GB or more, labelled `GRADWALL` if there's more than one USB drive. Every 10 minutes the Pi copies the database and every photo, video and voice message onto it, into `GradWall-backup/`. Only new files are copied, and the stick is safe to pull out between backups. The button shows **Backed up 4 min ago** in green, or **No backup stick** in amber. **Back up now** runs one straight away. To restore onto another Pi, follow the `README.txt` on the stick.
+- **Shut down.** At close-down: **Shut down the Pi…**, then confirm. It backs up one last time, then turns off. Unplug once its green light stops flashing. Pulling the plug on a running Pi can damage its SD card.
+
+The stick holds every post, including ones guests asked not to keep in the afterglow and ones you rejected: keep it private, and wipe it when you no longer need it.
+
+**Power:** a small UPS or a power bank with pass-through charging for the server Pi and the access point's injector rides out a kicked plug.
+
 ### Useful commands on the server Pi
 
 ```bash
@@ -533,6 +547,9 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | A screen shows offline under Screens | Check its power and signal (`nmcli -f IN-USE,SSID,SIGNAL dev wifi` on that Pi). It rejoins by itself once it's back in range. |
 | Sources fail with "Host not found" | The server Pi has lost its internet uplink. Check the Ethernet or tethered phone. The wall keeps running meanwhile. |
 | The moderation page says "Your connection is not private" | That device hasn't installed the show's CA (section 3, A4), or the server certificate ran out: run `sudo /opt/gradwall/deploy/setup-https.sh` again. If you changed the show's address, install the new CA. |
+| Red **Pi clock is wrong** banner | The Pi started without internet time. If the laptop's time is right, click **Set the Pi's clock from this laptop**. If it says the Pi takes its time from the internet, check the laptop's clock instead. |
+| **Server Pi** says "No backup stick" | Plug a USB stick into the server Pi (not a screen Pi). If it's in: it may be NTFS, which the Pi can't use; format it as exFAT. |
+| The **Server Pi** buttons say the host helper isn't running | `sudo systemctl enable --now gradwall-host.path`, then check `sudo journalctl -u gradwall-host -n 20`. A backup from the terminal: `sudo python3 /opt/gradwall/deploy/host/gradwall-host.py backup`. |
 | `502 Bad Gateway` | The backend stopped. Run `sudo journalctl -u gradwall -n 50` and `sudo systemctl restart gradwall`. |
 
 ## Files
@@ -544,6 +561,7 @@ server/afterglow_site/     the afterglow page's CSS and script
 web/display/               the wall (HTML/CSS/JS)
 web/admin/                 moderation page
 web/admin/cards/           printable afterglow QR cards
+web/admin/sign/            printable upload sign (poster or table tent) with the QR code and house rules
 web/submit/                phone upload page (photos, videos, voice messages)
 web/listen/                listening station for voice messages, and the voice booth (?booth=1)
 web/assets/                shared CSS, helpers, fonts, QR generator (qrcode-generator, MIT)
@@ -554,6 +572,7 @@ deploy/setup-ap-network.sh server Pi: both networks through a Wi-Fi access point
 deploy/setup-hotspot.sh    server Pi: show Wi-Fi from the Pi itself (small setups, Plan B)
 deploy/setup-https.sh      server Pi: HTTPS for the moderation page, with the show's own CA
 deploy/setup-display.sh    screen Pi: join the show network, open the wall (or listening station) at boot
+deploy/host/               runs as root on the server Pi: set the clock, USB backups, shut down (for the admin page)
 deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx site, services, enable-guest.sh
 install.sh                 one-step Pi installer (no Docker)
 Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
@@ -561,4 +580,5 @@ docker/                    container start-up, nginx settings, Docker settings, 
 docs/show-day-checklist.html  printable show-day checklist (4 pages)
 docs/NETWORK-TRAFFIC.md    how much traffic the show makes, and how to keep it flowing
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
+tests/test_host.py         tests: clock, backups and shut down, without root (python3 tests/test_host.py)
 ```

@@ -129,7 +129,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
       <li class="key"><div><b>Accent colour final.</b> <span class="tag hot">Before any voice messages</span>
         <span class="sub">Voice-message waveforms are drawn in the accent colour when each message arrives; changing it later only affects new ones.</span></div></li>
       <li><div><b>Afterglow web address</b> set (Settings › Afterglow), and <b>Ask guests on the upload page</b> on.</div></li>
-      <li><div><b>QR cards printed</b> at 100% / actual size (<code>/admin/cards/</code>). One test card scanned with a phone.</div></li>
+      <li><div><b>QR cards and upload signs printed</b> at 100% (<code>/admin/cards/</code>, <code>/admin/sign/</code>). One of each test-scanned.</div></li>
       <li class="key"><div><b>HTTPS:</b> the show's CA installed on every device that opens the moderation page; padlock shows, no warning.
         <span class="sub">Certificate end date written in the key details above. If it runs out before the show, run <code>setup-https.sh</code> again.</span></div></li>
       <li><div><b>Surface Hub:</b> IT has turned on Edge, joined it to the staff Wi-Fi, and told you its sleep and session timeouts. For the booth: the show's CA installed and the microphone allowed for <code>https://gradshow.internal</code>.</div></li>
@@ -152,9 +152,9 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
       <li><div><b>Projector Pi</b>, power, HDMI, speakers + cable</div></li>
       <li><div><b>BrightSign</b> players, power, HDMI</div></li>
       <li><div><b>Admin laptop</b> + charger + headphones</div></li>
-      <li><div><b>Power strips</b> + extension leads</div></li>
+      <li><div><b>Power strips</b>, leads + a small UPS</div></li>
       <li><div><b>Keyboard + mouse</b> for the Pis (USB)</div></li>
-      <li><div><b>USB stick</b> for the back-up</div></li>
+      <li><div><b>USB stick</b> (exFAT) for backups</div></li>
       <li><div><b>QR cards</b> + this checklist</div></li>
       <li><div><b>Test phone</b>, charged</div></li>
     </ul>
@@ -175,6 +175,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
         <span class="sub">An address starting <code>10.42.0.</code> means the access point isn't tagging the upload Wi-Fi with VLAN 20: guests would be on the staff network. Fix it before going on.</span></div></li>
       <li><div><b>Admin laptop</b> on <b>GradShow-Wall</b>, opens <code>https://gradshow.internal/admin/</code> with the padlock. Plugged in, sleep off.</div></li>
       <li><div><b>Sources:</b> Settings › Where posts come from shows ✓ under each one (needs the Pi's internet).</div></li>
+      <li class="key"><div><b>Server Pi button</b> (top right) is green: <b>Backed up</b>, no red <b>Pi clock is wrong</b>. Stick in the Pi; <b>Back up now</b> once.</div></li>
     </ul>
   </section>
 
@@ -216,7 +217,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
     <ul class="check">
       <li><div>Admin page top right says <b>Wall is live</b> (green), not "Wall is hidden".</div></li>
       <li><div>Optional welcome: Moment › A message, e.g. "Welcome to the show", 5 minutes.</div></li>
-      <li><div>QR cards out: entrance, plinths, exit.</div></li>
+      <li><div>QR cards out: entrance, plinths, exit. Upload signs by the walls and the desk.</div></li>
     </ul>
   </section>
 
@@ -230,6 +231,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
         <tr><td>Surface Hub still on the listening station</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
         <tr><td>Sources ✓, no yellow banner</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
         <tr><td>Projector sound level right for the crowd</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+        <tr><td><b>Server Pi</b>: backed up within 10 min</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
         <tr><td>Admin laptop plugged in</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
       </tbody>
     </table>
@@ -286,13 +288,9 @@ sudo /opt/gradwall/deploy/setup-hotspot.sh --ssid GradShow-Wall --password '…'
     <ul class="check">
       <li><div><b>Moderate the last of Pending</b>, so every post you want is in the afterglow.</div></li>
       <li><div><b>Build the afterglow:</b> Settings › Afterglow › <b>Build the afterglow</b>, then <b>Download .zip</b> to the admin laptop. (Or do this the next day.)</div></li>
-      <li class="key"><div><b>Back up everything</b> before switching off. On the server Pi:
-        <pre>sudo tar -czf ~/gradwall-data.tgz -C /opt/gradwall data</pre>
-        then from the admin laptop, still on the show Wi-Fi (your Pi user name):
-        <pre>scp yourname@10.42.0.1:gradwall-data.tgz .</pre>
-        <span class="sub">It holds every post, photo, video and voice message, including ones guests asked not to keep: store it privately.</span></div></li>
-      <li><div><b>Shut the server Pi down cleanly</b>, then unplug:
-        <pre>sudo shutdown -h now</pre></div></li>
+      <li class="key"><div><b>Shut down from the admin page:</b> <b>Server Pi</b> › <b>Shut down the Pi</b>. It backs up to the stick one last time,
+        then turns off. Unplug once its green light stops flashing. No helper? On the Pi: <code>sudo shutdown -h now</code>.
+        <span class="sub">The stick holds every post, photo, video and voice message, including ones guests asked not to keep: store it privately.</span></div></li>
       <li><div><b>Then the screens and the access point.</b> Pull up the tape; coil the cable.</div></li>
       <li><div><b>Surface Hub:</b> tap <b>End session</b>, and tell IT you're done with it.</div></li>
       <li><div><b>Afterward:</b> publish the afterglow at the address on the QR cards; scan a card to check it. Delete the back-up's voice messages when you no longer need them.</div></li>

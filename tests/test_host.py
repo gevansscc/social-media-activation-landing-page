@@ -1,0 +1,190 @@
+"""The server Pi's host helper (clock, USB backup, shut down) and the app's side of it.
+Runs anywhere, without root: the helper is in dry-run mode and the "USB stick" is a folder.
+Run: python3 tests/test_host.py"""
+import importlib.util, json, os, sqlite3, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DATA = tempfile.mkdtemp()
+os.environ.update(GRADWALL_DATA=DATA, GRADWALL_HOST_DRY_RUN="1", GRADWALL_HOST_LOCK=os.path.join(DATA, "lock"),
+                  GRADWALL_ADMIN_PASSWORD="")
+sys.path.insert(0, str(HERE.parent / "server"))
+import app  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("gradwall_host", HERE.parent / "deploy" / "host" / "gradwall-host.py")
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+app.db_init()
+
+
+def run_helper(*args):
+    sys.argv = ["gradwall-host.py", *args]
+    return helper.main()
+
+
+class Host(unittest.TestCase):
+    def setUp(self):
+        self.stick = tempfile.mkdtemp()
+        self._find = helper.find_stick
+        helper.find_stick = lambda: ({"name": "/dev/sdz1", "fstype": "exfat", "label": "GRADWALL", "mountpoint": self.stick}, None)
+
+    def tearDown(self):
+        helper.find_stick = self._find
+
+    def test_clock_request_round_trip(self):
+        run_helper("status")
+        self.assertTrue(app.helper_ready())
+        rid = app.host_request("clock", offset_ms=-3 * 86400 * 1000)
+        run_helper("run")
+        res = app.host_read("clock.json")
+        self.assertEqual(res["id"], rid)
+        self.assertTrue(res["ok"])
+        self.assertIn("back 3.0 days", res["message"])
+        self.assertEqual(os.listdir(app.HOST_DIR / "requests"), [])
+
+    def test_clock_refuses_silly_times(self):
+        rid = app.host_request("clock", offset_ms=-60 * 365 * 86400 * 1000)   # back to the 1960s
+        run_helper("run")
+        res = app.host_read("clock.json")
+        self.assertEqual((res["id"], res["ok"]), (rid, False))
+
+    def test_old_and_strange_requests_are_ignored(self):
+        req = app.HOST_DIR / "requests"
+        req.mkdir(parents=True, exist_ok=True)
+        (req / "shutdown").write_text(json.dumps({"id": "abcd1234", "t": int(time.time() * 1000) - 10 * 60 * 1000}))
+        (req / "rm-rf").write_text("{}")
+        os.symlink("/etc/passwd", req / "clock")
+        (app.HOST_DIR / "shutdown.json").unlink(missing_ok=True)
+        run_helper("run")
+        self.assertEqual(os.listdir(req), [])                       # all removed...
+        self.assertIsNone(app.host_read("shutdown.json"))          # ...and none acted on
+
+    def test_backup_to_stick(self):
+        app.DB.execute("INSERT OR REPLACE INTO posts (id, source, source_id, text, status, created_at, fetched_at) "
+                       "VALUES ('submit:bk', 'submit', 'bk', 'backed up', 'approved', '2026-05-01T18:00:00Z', '2026-05-01T18:00:00Z')")
+        app.DB.commit()
+        (app.MEDIA_DIR / "aaaa.jpg").write_bytes(b"\xff\xd8photo")
+        (app.MEDIA_DIR / "bbbb.m4a").write_bytes(b"voice" * 100)
+        (app.MEDIA_DIR / "cccc.part.mp4").write_bytes(b"half")      # still converting: skipped
+        secret = Path(DATA, "secret.txt"); secret.write_text("not for the stick")
+        os.symlink(secret, app.MEDIA_DIR / "dddd.jpg")              # never followed
+        rid = app.request_backup()
+        run_helper("run")
+        res = app.host_read("backup.json")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual((res["id"], res["files"], res["copied"]), (rid, 2, 2))
+        dest = next(Path(self.stick, "GradWall-backup").iterdir())
+        self.assertEqual(sorted(os.listdir(dest / "media")), ["aaaa.jpg", "bbbb.m4a"])
+        self.assertTrue((dest / "README.txt").exists())
+        db = sqlite3.connect(dest / "gradwall.db")
+        self.assertEqual(db.execute("SELECT text FROM posts WHERE id='submit:bk'").fetchone()[0], "backed up")
+        db.close()
+        self.assertFalse((dest / "gradwall.db-wal").exists())
+        app.request_backup()
+        run_helper("run")
+        self.assertEqual(app.host_read("backup.json")["copied"], 0)   # nothing new: nothing copied
+
+    def test_backup_when_stick_is_full(self):
+        (app.MEDIA_DIR / "eeee.jpg").write_bytes(b"x" * 10)
+        spare = helper.SPARE
+        helper.SPARE = 1 << 60
+        try:
+            app.request_backup()
+            run_helper("run")
+        finally:
+            helper.SPARE = spare
+        res = app.host_read("backup.json")
+        self.assertFalse(res["ok"])
+        self.assertIn("full", res["message"])
+
+    def test_no_stick(self):
+        helper.find_stick = lambda: (None, "No USB stick plugged into the server Pi.")
+        app.request_backup()
+        run_helper("run")
+        res = app.host_read("backup.json")
+        self.assertEqual((res["ok"], res["stick"]), (False, None))
+
+    def test_shutdown_backs_up_first(self):
+        rid = app.request_backup("shutdown")
+        run_helper("run")
+        self.assertEqual(app.host_read("backup.json")["id"], rid)
+        self.assertEqual(app.host_read("shutdown.json")["id"], rid)
+
+
+class FindStick(unittest.TestCase):
+    def lsblk(self, devices):
+        real = helper.subprocess.run
+
+        class R:
+            stdout = json.dumps({"blockdevices": devices})
+        helper.subprocess.run = lambda *a, **k: R()
+        try:
+            return helper.find_stick()
+        finally:
+            helper.subprocess.run = real
+
+    SD = {"name": "/dev/mmcblk0", "tran": None, "type": "disk", "children": [
+        {"name": "/dev/mmcblk0p2", "fstype": "ext4", "mountpoint": "/"}]}
+    BOOT_SSD = {"name": "/dev/sda", "tran": "usb", "type": "disk", "children": [
+        {"name": "/dev/sda1", "fstype": "vfat", "mountpoint": "/boot/firmware"}, {"name": "/dev/sda2", "fstype": "ext4", "mountpoint": "/"}]}
+
+    def test_picks_the_stick_not_the_boot_drive(self):
+        stick = {"name": "/dev/sdb", "tran": "usb", "type": "disk", "children": [{"name": "/dev/sdb1", "fstype": "exfat", "label": "PHOTOS"}]}
+        named = {"name": "/dev/sdc", "tran": "usb", "type": "disk", "children": [{"name": "/dev/sdc1", "fstype": "vfat", "label": "gradwall"}]}
+        self.assertEqual(self.lsblk([self.SD, self.BOOT_SSD, stick])[0]["name"], "/dev/sdb1")
+        self.assertEqual(self.lsblk([self.SD, stick, named])[0]["name"], "/dev/sdc1")   # the GRADWALL one wins
+
+    def test_explains_what_is_wrong(self):
+        self.assertIn("No USB stick", self.lsblk([self.SD, self.BOOT_SSD])[1])
+        ntfs = {"name": "/dev/sdb", "tran": "usb", "type": "disk", "children": [{"name": "/dev/sdb1", "fstype": "ntfs"}]}
+        self.assertIn("exFAT", self.lsblk([self.SD, ntfs])[1])
+
+
+class AdminApi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def post(self, path, body, ctype="application/json"):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_admin_changes_need_json(self):
+        code, out = self.post("/api/admin/host/shutdown", {"confirm": "shut down"}, ctype="text/plain")
+        self.assertEqual(code, 403)                              # what a form on another site would send
+        code, _ = self.post("/api/admin/settings", {"paused": True}, ctype="application/x-www-form-urlencoded")
+        self.assertEqual(code, 403)
+        self.assertFalse(app.get_settings()["paused"])
+
+    def test_shutdown_needs_confirming(self):
+        code, _ = self.post("/api/admin/host/shutdown", {})
+        self.assertEqual(code, 400)
+
+    def test_clock_without_helper_says_how(self):
+        (app.HOST_DIR / "helper.json").unlink(missing_ok=True)
+        code, out = self.post("/api/admin/host/clock", {"now": int(time.time() * 1000) - 86400000})
+        self.assertEqual(code, 409)
+        self.assertIn("gradwall-host.path", out["error"])
+        code, out = self.post("/api/admin/host/clock", {"now": int(time.time() * 1000)})
+        self.assertEqual((code, out["result"]["ok"]), (200, True))   # already right: nothing to do
+
+    def test_status(self):
+        with urllib.request.urlopen(self.base + "/api/admin/host") as r:
+            h = json.loads(r.read())
+        self.assertAlmostEqual(h["server_time_ms"] / 1000, time.time(), delta=5)
+        self.assertIn("helper", h)
+
+
+if __name__ == "__main__":
+    unittest.main()

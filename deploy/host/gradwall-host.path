@@ -1,0 +1,9 @@
+# GradWall: run the host helper whenever the app leaves a request (set the clock, back up, shut down).
+[Unit]
+Description=GradWall host helper: watch for requests from the moderation page
+
+[Path]
+DirectoryNotEmpty=/opt/gradwall/data/host/requests
+
+[Install]
+WantedBy=paths.target
