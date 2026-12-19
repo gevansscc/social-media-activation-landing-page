@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GradWall: show day checklist</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Printable show-day checklist. Open it in a browser and print (US Letter or A4, 100%, portrait,
+  "Background graphics" on for the accent marks). Written for the set-up in the README: server Pi,
+  access point, a projector Pi with sound, two BrightSign players and a Surface Hub listening station.
+-->
+<style>
+@font-face { font-family: "Archivo"; font-weight: 100 900; font-stretch: 62% 125%; src: url(../web/assets/fonts/archivo-latin-standard-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plex Mono"; font-weight: 400; src: url(../web/assets/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plex Mono"; font-weight: 500; src: url(../web/assets/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
+
+:root { --accent: #ff5a1f; --ink: #111; --muted: #6b6762; --line: #cfcac2; --sans: "Archivo", system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, monospace; }
+* { box-sizing: border-box; }
+html { background: #e9e6e0; }
+body { margin: 0; color: var(--ink); font: 9.6pt/1.38 var(--sans); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@page { margin: 0.5in 0.55in 0.55in; }
+
+.page { width: 7.4in; margin: 24px auto; padding: 0.5in 0.55in; background: #fff; box-shadow: 0 1px 12px rgba(0,0,0,.12); }
+@media print {
+  html { background: none; }
+  .page { width: auto; margin: 0; padding: 0; box-shadow: none; break-after: page; }
+  .page:last-child { break-after: auto; }
+}
+
+/* masthead */
+.mast { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3pt solid var(--ink); padding-bottom: 8pt; margin-bottom: 12pt; }
+.mast h1 { margin: 0; font-weight: 850; font-stretch: 62%; font-size: 38pt; line-height: .86; text-transform: uppercase; letter-spacing: -.005em; }
+.mast h1 .hash { color: var(--accent); }
+.mast .meta { text-align: right; font: 500 7.5pt/1.5 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.run { display: flex; justify-content: space-between; font: 500 7pt/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
+  border-bottom: 1pt solid var(--ink); padding-bottom: 5pt; margin-bottom: 12pt; }
+.run b { color: var(--ink); font-weight: 500; }
+
+/* sections */
+section { margin-bottom: 13pt; break-inside: avoid-page; }
+h2 { display: flex; align-items: baseline; gap: 8pt; margin: 0 0 5pt; font-weight: 850; font-stretch: 62%; font-size: 17pt; line-height: 1; text-transform: uppercase; }
+h2 .n { color: var(--accent); }
+h2 .when { margin-left: auto; font: 500 7pt/1 var(--mono); letter-spacing: .14em; color: var(--muted); }
+.lead { margin: 0 0 6pt; color: var(--muted); }
+
+/* checklist items */
+ul.check { list-style: none; margin: 0; padding: 0; border-top: .75pt solid var(--line); }
+ul.check li { display: grid; grid-template-columns: 13pt 1fr; gap: 0 7pt; padding: 3.6pt 0; border-bottom: .75pt solid var(--line); break-inside: avoid; }
+ul.check li::before { content: ""; width: 10pt; height: 10pt; margin-top: 1.2pt; border: 1.2pt solid var(--ink); border-radius: 1.5pt; }
+ul.check li > div > b:first-child { font-weight: 700; }
+ul.check .sub { display: block; color: var(--muted); font-size: 8.6pt; }
+ul.check li.key::before { border-color: var(--accent); background: linear-gradient(var(--accent), var(--accent)) left / 3pt 100% no-repeat; }
+code, .m { font: 400 8.3pt/1.3 var(--mono); }
+code { background: #f1efeb; padding: .5pt 2.5pt; border-radius: 2pt; overflow-wrap: anywhere; }
+pre { margin: 3pt 0 1pt; padding: 4pt 6pt; background: #f1efeb; border-left: 2pt solid var(--accent); font: 400 7.9pt/1.35 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tag { display: inline-block; font: 500 6.5pt/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; padding: 1.5pt 3.5pt; border: .75pt solid currentColor; border-radius: 2pt; vertical-align: 1pt; margin-left: 3pt; color: var(--muted); }
+.tag.hot { color: var(--accent); }
+
+/* fill-in fields */
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18pt; margin-bottom: 4pt; }
+.field { display: flex; align-items: flex-end; gap: 6pt; padding: 6pt 0 2pt; border-bottom: .75pt solid var(--ink); min-height: 18pt; }
+.field span { font: 500 6.8pt/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.field i { font-style: normal; font: 400 8.5pt/1 var(--mono); }
+.note { margin: 6pt 0 0; font-size: 8.4pt; color: var(--muted); }
+.note b { color: var(--ink); }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: top; padding: 3.6pt 5pt 3.6pt 0; border-bottom: .75pt solid var(--line); }
+th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); border-bottom: 1pt solid var(--ink); }
+.screens td:first-child { font-weight: 700; white-space: nowrap; }
+.screens td.box, .rounds td.box { width: 1%; }
+.box i { display: inline-block; width: 10pt; height: 10pt; border: 1.2pt solid var(--ink); border-radius: 1.5pt; vertical-align: -1.5pt; }
+.rounds th:not(:first-child), .rounds td:not(:first-child) { text-align: center; width: 9.5%; padding-right: 0; }
+.rounds td:first-child { font-size: 8.8pt; }
+.rounds .time { height: 17pt; border-bottom: 1pt solid var(--ink); }
+.moments td { height: 22pt; }
+.moments td.pre { color: var(--muted); font-size: 8.6pt; }
+.fix td:first-child { font-weight: 700; width: 31%; }
+.fix td { font-size: 8.5pt; padding-top: 3pt; padding-bottom: 3pt; }
+.fix pre { margin-top: 2pt; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18pt; }
+.pack ul.check { columns: 3; column-gap: 14pt; }
+.pack ul.check li { font-size: 8.6pt; padding: 2.6pt 0; }
+.pack ul.check li { break-inside: avoid; }
+.foot { margin-top: 10pt; font: 500 6.8pt/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ PAGE 1 -->
+<div class="page">
+  <header class="mast">
+    <h1><span class="hash">#</span>Show day checklist</h1>
+    <div class="meta">GradWall<br>Graphic Design Grad Show<br>Page 1 of 4</div>
+  </header>
+
+  <section>
+    <h2><span class="n">00</span> Key details <span class="when">Fill in before the day</span></h2>
+    <div class="fields">
+      <div class="field"><span>Show date</span></div>
+      <div class="field"><span>Doors open</span></div>
+      <div class="field"><span>Hashtag</span> <i>#</i></div>
+      <div class="field"><span>Load-in from</span></div>
+      <div class="field"><span>Lead moderator</span></div>
+      <div class="field"><span>Phone</span></div>
+      <div class="field"><span>Second moderator</span></div>
+      <div class="field"><span>Phone</span></div>
+      <div class="field"><span>IT contact (Surface Hub)</span></div>
+      <div class="field"><span>Venue contact</span></div>
+      <div class="field"><span>Staff Wi-Fi</span> <i>GradShow-Wall</i></div>
+      <div class="field"><span>Passphrase held by</span></div>
+      <div class="field"><span>Upload Wi-Fi</span> <i>GradShow-Share</i></div>
+      <div class="field"><span>Upload password</span></div>
+      <div class="field"><span>Moderation</span> <i>https://gradshow.internal/admin/</i></div>
+      <div class="field"><span>Fallback</span> <i>http://10.42.0.1/admin/</i></div>
+      <div class="field"><span>Afterglow address</span></div>
+      <div class="field"><span>Certificate valid until</span></div>
+    </div>
+    <p class="note"><b>Don't write the moderator password or the staff Wi-Fi passphrase on this sheet.</b> It gets left on tables. Write down who has them. The upload password is fine here: guests see it.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">01</span> The week before <span class="when">T−7 to T−1 days</span></h2>
+    <ul class="check">
+      <li class="key"><div><b>Settings done</b> in the admin page: hashtag, title, tagline, seconds per post, milestones (Settings › The wall).
+        <span class="sub">Instagram: is Meta's approval through? If not, the upload Wi-Fi, Bluesky and Mastodon still work.</span></div></li>
+      <li class="key"><div><b>Accent colour final.</b> <span class="tag hot">Before any voice messages</span>
+        <span class="sub">Voice-message waveforms are drawn in the accent colour when each message arrives; changing it later only affects new ones.</span></div></li>
+      <li><div><b>Afterglow web address</b> set (Settings › Afterglow), and <b>Ask guests on the upload page</b> on.</div></li>
+      <li><div><b>QR cards printed</b> at 100% / actual size (<code>/admin/cards/</code>). One test card scanned with a phone.</div></li>
+      <li class="key"><div><b>HTTPS:</b> the show's CA installed on every device that opens the moderation page; padlock shows, no warning.
+        <span class="sub">Certificate end date written in the key details above. If it runs out before the show, run <code>setup-https.sh</code> again.</span></div></li>
+      <li><div><b>Surface Hub:</b> IT has turned on Edge, joined it to the staff Wi-Fi, and told you its sleep and session timeouts.</div></li>
+      <li><div><b>BrightSign:</b> both presentations published (HTML5 state, local storage on), player OS updated.</div></li>
+      <li><div><b>Phone test at home:</b> one iPhone and one Android each send a photo, a video and a voice message.
+        <span class="sub">On a Pi 2, time how long an iPhone video takes to appear in Pending.</span></div></li>
+      <li><div><b>Moments planned</b> in the table on page 3, and a <b>full rehearsal</b> with every screen if you can get into the venue.</div></li>
+    </ul>
+  </section>
+
+  <section class="pack">
+    <h2><span class="n">02</span> Pack <span class="when">The night before</span></h2>
+    <ul class="check">
+      <li><div><b>Server Pi</b> + official power supply</div></li>
+      <li><div><b>Spare SD card</b> with the server set up (clone it)</div></li>
+      <li><div><b>Access point</b> + PoE injector</div></li>
+      <li><div><b>Stand</b> (8–10 ft) + zip ties or clamp</div></li>
+      <li><div><b>Cat6 cable</b> long enough + spare + gaffer tape</div></li>
+      <li><div><b>Internet:</b> USB-Ethernet adapter, or phone + USB cable for tethering</div></li>
+      <li><div><b>Projector Pi</b>, power, HDMI, speakers + cable</div></li>
+      <li><div><b>BrightSign</b> players, power, HDMI</div></li>
+      <li><div><b>Admin laptop</b> + charger + headphones</div></li>
+      <li><div><b>Power strips</b> + extension leads</div></li>
+      <li><div><b>Keyboard + mouse</b> for the Pis (USB)</div></li>
+      <li><div><b>USB stick</b> for the back-up</div></li>
+      <li><div><b>QR cards</b> + this checklist</div></li>
+      <li><div><b>Test phone</b>, charged</div></li>
+    </ul>
+  </section>
+</div>
+
+<!-- ============================================================ PAGE 2 -->
+<div class="page">
+  <div class="run"><b>Show day checklist</b><span>Page 2 of 4 · Load-in and final test</span></div>
+
+  <section>
+    <h2><span class="n">03</span> Load-in <span class="when">About 3 h before doors</span></h2>
+    <ul class="check">
+      <li><div><b>Access point up:</b> central to the screens, 8–10 ft high, clear of metal partitions and LED walls. Cable taped down across walkways.</div></li>
+      <li><div><b>Cables:</b> Pi built-in Ethernet port → injector <b>Data/LAN</b>; injector <b>PoE</b> → access point. Internet adapter or tethered phone into the Pi.</div></li>
+      <li><div><b>Power on:</b> access point, then server Pi. Wait 2 minutes. Both Wi-Fi names show on a phone.</div></li>
+      <li class="key"><div><b>Check the seal.</b> <span class="tag hot">Before doors, every time</span> A phone on <b>GradShow-Share</b> gets an address starting <code>10.43.0.</code>, and <code>http://gradshow.internal/admin/</code> shows the upload page, not a password prompt.
+        <span class="sub">An address starting <code>10.42.0.</code> means the access point isn't tagging the upload Wi-Fi with VLAN 20: guests would be on the staff network. Fix it before going on.</span></div></li>
+      <li><div><b>Admin laptop</b> on <b>GradShow-Wall</b>, opens <code>https://gradshow.internal/admin/</code> with the padlock. Plugged in, sleep off.</div></li>
+      <li><div><b>Sources:</b> Settings › Where posts come from shows ✓ under each one (needs the Pi's internet).</div></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">04</span> Screens on <span class="when">After the network</span></h2>
+    <table class="screens">
+      <thead><tr><th></th><th>Screen</th><th>Shows</th><th>Check</th><th>Signal</th></tr></thead>
+      <tbody>
+        <tr><td class="box"><i></i></td><td>Projector</td><td>Wall, <b>with sound</b></td><td>In <b>Screens</b> as "Projector"; speakers at a sensible level</td><td></td></tr>
+        <tr><td class="box"><i></i></td><td>BrightSign 1</td><td>Wall, silent</td><td>In <b>Screens</b>; shows posts, not a blank page</td><td></td></tr>
+        <tr><td class="box"><i></i></td><td>BrightSign 2</td><td>Wall, silent</td><td>In <b>Screens</b>; right way up (portrait or landscape)</td><td></td></tr>
+        <tr><td class="box"><i></i></td><td>Surface Hub</td><td>Listening station</td><td><b>Check by eye</b>: Edge, full screen, <code>http://gradshow.internal/listen/</code></td><td>—</td></tr>
+      </tbody>
+    </table>
+    <p class="note">The <b>Screens</b> button in the admin page should say <b>3 screens live</b>. The listening station doesn't report there, so look at the Surface Hub yourself. <b>Signal</b> on a Pi: <code>nmcli -f IN-USE,SSID,SIGNAL dev wifi</code>: 60 or more is solid; under 40, move the access point closer or higher.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">05</span> Final test <span class="when">1 h before doors</span></h2>
+    <ul class="check">
+      <li><div><b>Phone test from the far corners:</b> scan the wall's QR code, join the upload Wi-Fi, send a photo, a short video and a voice message. All three arrive in Pending.</div></li>
+      <li><div><b>Approve them:</b> they appear on the walls; the video and voice message play with sound on the projector; the voice message is at the listening station.</div></li>
+      <li><div><b>Drop-out test:</b> unplug one screen. Within 20 s <b>Screens</b> turns red and names it. Plug it back in; it rejoins by itself.</div></li>
+      <li><div><b>Moment test:</b> Moment › A message, 1 minute. Every wall switches together about 7 s later. <b>End now</b>.</div></li>
+      <li><div><b>Panic button test:</b> click <b>Wall is live</b>: the walls show only the title card. Click again to resume.</div></li>
+      <li class="key"><div><b>Clear the test posts:</b> reject them, so they're off the wall, out of the count and out of the afterglow.</div></li>
+      <li><div><b>Moderators briefed:</b> keys <code>A</code> approve, <code>R</code> reject, <code>Space</code> view large (headphones on), <b>Undo</b> at the bottom; un-approving takes a post down in about 5 s.</div></li>
+    </ul>
+  </section>
+</div>
+
+<!-- ============================================================ PAGE 3 -->
+<div class="page">
+  <div class="run"><b>Show day checklist</b><span>Page 3 of 4 · During the show</span></div>
+
+  <section>
+    <h2><span class="n">06</span> Doors open</h2>
+    <ul class="check">
+      <li><div>Admin page top right says <b>Wall is live</b> (green), not "Wall is hidden".</div></li>
+      <li><div>Optional welcome: Moment › A message, e.g. "Welcome to the show", 5 minutes.</div></li>
+      <li><div>QR cards out: entrance, plinths, exit.</div></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">07</span> Rounds <span class="when">About every 30 minutes</span></h2>
+    <table class="rounds">
+      <thead><tr><th>Write the time, then tick</th><th class="time"></th><th class="time"></th><th class="time"></th><th class="time"></th><th class="time"></th><th class="time"></th><th class="time"></th><th class="time"></th></tr></thead>
+      <tbody>
+        <tr><td>Pending queue cleared (Flagged too)</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+        <tr><td><b>Screens</b>: 3 live, none red</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+        <tr><td>Surface Hub still on the listening station</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+        <tr><td>Sources ✓, no yellow banner</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+        <tr><td>Projector sound level right for the crowd</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+        <tr><td>Admin laptop plugged in</td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td><td class="box"><i></i></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2><span class="n">08</span> Planned moments <span class="when">Moment button, top right</span></h2>
+    <p class="lead">Screens switch about 7 seconds after you click, all together. Moments go to the walls, not the listening station. Milestone celebrations happen by themselves.</p>
+    <table class="moments">
+      <thead><tr><th style="width:12%">Time</th><th style="width:20%">Kind</th><th>Headline / what</th><th style="width:13%">How long</th><th style="width:15%">Who</th><th style="width:6%">Done</th></tr></thead>
+      <tbody>
+        <tr><td></td><td class="pre">Message</td><td class="pre">"Speeches start now" · "Gather in the main gallery"</td><td class="pre">15 min</td><td></td><td class="box"><i></i></td></tr>
+        <tr><td></td><td class="pre">A post</td><td class="pre">A great post, from its card: <b>Show on all screens</b></td><td class="pre">1 min</td><td></td><td class="box"><i></i></td></tr>
+        <tr><td></td><td class="pre">Afterglow QR</td><td class="pre">"Relive the show" with the big QR code</td><td class="pre">Last 30 min</td><td></td><td class="box"><i></i></td></tr>
+        <tr><td></td><td class="pre">Message</td><td class="pre">"Last call: the show closes at __"</td><td class="pre">5 min</td><td></td><td class="box"><i></i></td></tr>
+        <tr><td></td><td></td><td></td><td></td><td></td><td class="box"><i></i></td></tr>
+        <tr><td></td><td></td><td></td><td></td><td></td><td class="box"><i></i></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2><span class="n">09</span> Notes</h2>
+    <div class="field"></div><div class="field"></div><div class="field"></div><div class="field"></div>
+  </section>
+</div>
+
+<!-- ============================================================ PAGE 4 -->
+<div class="page">
+  <div class="run"><b>Show day checklist</b><span>Page 4 of 4 · Fixes and close-down</span></div>
+
+  <section>
+    <h2><span class="n">10</span> If something goes wrong</h2>
+    <table class="fix">
+      <tbody>
+        <tr><td>Something wrong is on the wall</td><td>Un-approve it (it comes down in about 5 s), or click <b>Wall is live</b> to hide everything at once. Click again to resume.</td></tr>
+        <tr><td>A screen shows red under Screens</td><td>Check its power and HDMI. It rejoins by itself once it's back on the Wi-Fi. A BrightSign: power-cycle it. A Pi: <code>Ctrl</code>+<code>R</code> reloads the wall.</td></tr>
+        <tr><td>Surface Hub back on its home screen</td><td>Open Edge, type <code>http://gradshow.internal/listen/</code> (with the <code>http://</code>), full screen. Fallback: <code>http://10.42.0.1/listen/</code>.</td></tr>
+        <tr><td>Internet drops</td><td>Nothing to do in a hurry: the wall, uploads and moderation keep working. Only new social posts wait. Check the adapter or the tethered phone.</td></tr>
+        <tr><td>Guests' phones don't open the upload page</td><td>Check they joined <b>GradShow-Share</b>, then open <code>http://gradshow.internal</code>. iPhone: "Use without internet". Android: "Keep Wi-Fi connection".</td></tr>
+        <tr><td>No sound on the projector</td><td>Check the speakers, the Pi's volume and output (right-click the speaker icon: HDMI or headphones), then reload the wall.</td></tr>
+        <tr><td>"Your connection is not private"</td><td>That device hasn't installed the show's CA. Use a device that has, or click past it (<b>Advanced › Proceed</b>) on the show Wi-Fi only.</td></tr>
+        <tr><td><code>502 Bad Gateway</code></td><td>The app stopped. On the server Pi: <code>sudo systemctl restart gradwall</code> (Docker: <code>sudo docker restart gradwall</code>).</td></tr>
+        <tr><td>The access point dies (Plan B)</td><td>On the server Pi, switch to its own Wi-Fi with <b>the same staff name and passphrase</b>; the screens rejoin by themselves:
+          <pre>sudo /opt/gradwall/deploy/setup-ap-network.sh --remove
+sudo /opt/gradwall/deploy/setup-hotspot.sh --ssid GradShow-Wall --password '…'</pre>
+          <span class="m">Uploads need a USB Wi-Fi adapter: add <code>--guest-ssid GradShow-Share --guest-password '…'</code>.</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2><span class="n">11</span> Close-down <span class="when">After the last guest</span></h2>
+    <ul class="check">
+      <li><div><b>Moderate the last of Pending</b>, so every post you want is in the afterglow.</div></li>
+      <li><div><b>Build the afterglow:</b> Settings › Afterglow › <b>Build the afterglow</b>, then <b>Download .zip</b> to the admin laptop. (Or do this the next day.)</div></li>
+      <li class="key"><div><b>Back up everything</b> before switching off. On the server Pi:
+        <pre>sudo tar -czf ~/gradwall-data.tgz -C /opt/gradwall data</pre>
+        then from the admin laptop, still on the show Wi-Fi (your Pi user name):
+        <pre>scp yourname@10.42.0.1:gradwall-data.tgz .</pre>
+        <span class="sub">It holds every post, photo, video and voice message, including ones guests asked not to keep: store it privately.</span></div></li>
+      <li><div><b>Shut the server Pi down cleanly</b>, then unplug:
+        <pre>sudo shutdown -h now</pre></div></li>
+      <li><div><b>Then the screens and the access point.</b> Pull up the tape; coil the cable.</div></li>
+      <li><div><b>Surface Hub:</b> tap <b>End session</b>, and tell IT you're done with it.</div></li>
+      <li><div><b>Afterward:</b> publish the afterglow at the address on the QR cards; scan a card to check it. Delete the back-up's voice messages when you no longer need them.</div></li>
+    </ul>
+  </section>
+
+  <p class="foot">GradWall · Show day checklist · Full details in README.md (sections 3, 5, 9 and 10)</p>
+</div>
+
+</body>
+</html>

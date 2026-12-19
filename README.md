@@ -262,6 +262,8 @@ Tested in Chromium 87, the oldest browser engine BrightSign OS 9 uses (newer pla
 
 Moments and milestone celebrations (section 5) reach the BrightSign players like any other wall, together with the projector. They don't go to the listening station, so the Surface Hub carries on playing voice messages.
 
+**On the day:** print **[docs/show-day-checklist.html](docs/show-day-checklist.html)** (open it in a browser and print, 100%, with background graphics on). It's four pages: key details, the week before, packing, load-in, the screens, the final test, rounds and planned moments, quick fixes and close-down.
+
 ### C. Walk test (do this at the venue, with the crowd's path in mind)
 
 1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
@@ -544,5 +546,6 @@ deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx s
 install.sh                 one-step Pi installer (no Docker)
 Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
 docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh
+docs/show-day-checklist.html  printable show-day checklist (4 pages)
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
 ```
