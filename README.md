@@ -177,7 +177,7 @@ sudo /opt/gradwall/deploy/setup-https.sh
 (The same command for the Docker edition. Run it after the network script, so it knows the show's address.)
 
 - **The moderation page** is then `https://gradshow.internal/admin/`; the `http://` address sends you there.
-- **Nothing else changes.** The walls, BrightSign players, the Surface Hub's listening station and guests' phones carry on over `http://`. Guests' phones couldn't use it anyway (they'd need to install the CA, and the upload Wi-Fi's firewall refuses HTTPS). Don't install the CA on the screens.
+- **Nothing else changes.** The walls, BrightSign players, the Surface Hub's listening station and guests' phones carry on over `http://`. Guests' phones couldn't use it anyway (they'd need to install the CA, and the upload Wi-Fi's firewall refuses HTTPS). Don't install the CA on the screens, with one exception: the Surface Hub, if it's the voice booth (section 3, B2), because the microphone needs `https://`.
 - **The CA can't be misused for other websites.** It's restricted to the show's address and the staff network (`10.42.0.x`), so even if someone copied its key, devices that trust it would still refuse it for any other site. The key stays in `/etc/gradwall/ca`, readable only by root, and never goes into the Docker container.
 
 **Install the CA once on each device that opens the moderation page.** On the show Wi-Fi, open `http://gradshow.internal/gradshow-ca.crt` (or copy `/etc/gradwall/tls/gradwall-ca.crt` from the Pi on a USB stick). Before trusting it, check its fingerprint matches the one `setup-https.sh` printed (run it again to see it).
@@ -239,7 +239,7 @@ sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passph
 
 The pages need nothing installed on a screen: any player with a modern web browser can show them. Every screen, whatever it is, joins the **staff** Wi-Fi (GradShow-Wall), never the upload Wi-Fi.
 
-**A good split for four screens:** the projector shows the wall with sound (`&sound=1`); the two BrightSign screens show the wall silently, landscape or portrait; the Surface Hub, which is a touch screen with good speakers, is the listening station (`/listen/`), where guests tap a voice message to hear it.
+**A good split for four screens:** the projector shows the wall with sound (`&sound=1`); the two BrightSign screens show the wall silently, landscape or portrait; the Surface Hub, which is a touch screen with good speakers and a microphone, is the listening station and **voice booth** (`/listen/?booth=1`), where guests hear voice messages and record their own.
 
 **BrightSign** (in BrightAuthor:connected):
 
@@ -258,9 +258,16 @@ Tested in Chromium 87, the oldest browser engine BrightSign OS 9 uses (newer pla
 - The browser is Microsoft Edge. On a Surface Hub running **Teams Rooms**, Edge is off until your IT team turns it on (it needs a Teams Rooms Pro licence), and it runs as a private session that clears itself when someone taps **End session**. A Surface Hub 2S still on **Windows 10 Team** has Edge too, but that system no longer gets updates.
 - The Hub is usually managed by IT. Ask them to let it join the staff Wi-Fi (Settings › Network & Internet), or bring its cable to the staff network.
 - Open Edge, type `http://gradshow.internal/listen/` (with the `http://`), and make it full screen. For the wall instead: `http://gradshow.internal/display/?name=Surface%20Hub`.
+- **For the voice booth** (guests record a message on the Hub itself), open `https://gradshow.internal/listen/?booth=1` instead. Browsers only allow the microphone on an `https://` page, so this needs HTTPS (section 3, A4) and three things from IT:
+  1. **Install the show's CA** on the Hub (`/gradshow-ca.crt`, from the admin laptop) as a trusted root, through Intune or a provisioning package. Check the fingerprint against the one `setup-https.sh` printed.
+  2. **Allow the microphone for the booth** without a prompt: the Edge policy *AudioCaptureAllowedUrls* with `https://gradshow.internal`.
+  3. **Confirm Edge can use the microphone** while Teams Rooms is running on the Hub. Test it before the show: if it can't, the listening station still works without the booth.
+- The booth only works from the staff network, has its own allowance (30 messages per 10 minutes, separate from the guests' phones), and can be switched off with **Voice booth at the listening station** in Settings › Upload page. Booth messages go to Pending like any other, marked "Recorded at the booth".
 - The Hub may close idle sessions or return to its home screen after a while. Ask IT for its session and sleep timeouts, and check on it during the show.
 
 Moments and milestone celebrations (section 5) reach the BrightSign players like any other wall, together with the projector. They don't go to the listening station, so the Surface Hub carries on playing voice messages.
+
+**Network traffic:** how much the screens, uploads and the booth send, where it can choke, and what to set on the access point: **[docs/NETWORK-TRAFFIC.md](docs/NETWORK-TRAFFIC.md)**.
 
 **On the day:** print **[docs/show-day-checklist.html](docs/show-day-checklist.html)** (open it in a browser and print, 100%, with background graphics on). It's four pages: key details, the week before, packing, load-in, the screens, the final test, rounds and planned moments, quick fixes and close-down.
 
@@ -273,7 +280,7 @@ Moments and milestone celebrations (section 5) reach the BrightSign players like
 
 ### D. Settings for the show
 
-In the admin page, **Settings**: set the hashtag, title, tagline and accent colour, and turn on the social sources (section 6).
+In the admin page, **Settings**: set the hashtag, title, tagline and accent colour, and turn on the social sources (section 6). For a busy show, set **Largest video upload** and the access point's per-guest limit as in [docs/NETWORK-TRAFFIC.md](docs/NETWORK-TRAFFIC.md).
 
 ### Useful commands on the server Pi
 
@@ -385,9 +392,9 @@ Guests can upload videos, and video posts from Bluesky, Mastodon and Instagram p
 - **Short.** Videos are trimmed to **Longest video on the wall** (default 20 seconds; Settings › Upload page). A video slide stays up for its whole length, up to 30 seconds.
 - **Offline.** Videos are saved on the Pi like photos, so they keep playing if the internet drops. Bluesky video (normally streamed) is saved too.
 
-For a guest: tap **Add a photo or video**, pick a clip, and send. A progress bar shows the upload (clips can be up to 200 MB). The admin page shows "Getting a video ready" until it appears in Pending, with a **▶ Video** badge. Hover over the card to play it, or open it for full size.
+For a guest: tap **Add a photo or video**, pick a clip, and send. A progress bar shows the upload (clips can be up to **Largest video upload**, 200 MB by default; the page turns away bigger files before sending them). The admin page shows "Getting a video ready" until it appears in Pending, with a **▶ Video** badge. Hover over the card to play it, or open it for full size.
 
-**How long conversion takes:** videos already in H.264 up to 1080p (most Android phones, Mastodon, Instagram, and iPhones set to *Most Compatible*) are only trimmed, which takes about a second even on a Pi 2. Other videos are converted to 720p, one at a time. On a Pi 4 or 5 that takes seconds. **On a Pi 2 it can take a few minutes per iPhone clip** (an estimate: time one from your own phone before the show). Setting **Longest video** to 10 seconds roughly halves it, or ask guests with iPhones to set *Settings › Camera › Formats* to *Most Compatible*.
+**How long conversion takes:** videos already in H.264 up to 1080p and up to 6 Mbps (most social video, and lighter phone clips) are only trimmed, which takes about a second even on a Pi 2. Other videos, including ordinary phone clips at 10–17 Mbps, are converted to 720p at about 2–3 Mbps, one at a time, so they stay light on the Wi-Fi for every screen that plays them. On a Pi 4 or 5 that takes seconds. **On a Pi 2 it can take a few minutes per clip** (an estimate: time one from your own phone before the show). Setting **Longest video** to 10 seconds roughly halves it, or ask guests with iPhones to set *Settings › Camera › Formats* to *Most Compatible*.
 
 **Sound:** videos keep their sound (levelled to an even volume), which plays on sound screens only. Untick **Keep the sound in videos** to remove it from new videos.
 
@@ -408,6 +415,8 @@ They can play it back before sending.
 **What the Pi does:** like videos, each message is converted with `ffmpeg` before it reaches Pending: the picture and location are removed, it's trimmed to the longest length, the volume is levelled so quiet and loud messages sound alike, and it's saved as a small `.m4a` file. A recording with no sound in it is turned away.
 
 **The waveform:** the Pi also draws each message's waveform as an animated GIF (960×320, about 20 KB) in the accent colour. Grey bars fill with colour from left to right in step with the sound, so even on silent screens you can see someone said something. The GIF is drawn once, when the message arrives, so **set the accent colour before the show**; changing it later only affects new messages. A Pi 2 takes a few seconds per message.
+
+**The voice booth:** guests can also record a message on the Surface Hub itself: tap **Leave a message**, record after a 3-2-1 countdown, listen back, add a name, tick the consent box and send. It needs HTTPS and IT's help; see section 3, B2.
 
 **Where they're heard:** on a sound screen (`--sound`, section 3, B) and at the listening station (`/listen/`). The listening station shows every approved voice message as a waveform card, newest first; tap one to play, tap again to stop. **Play the next one** plays them in a row. It updates by itself, and a message taken off the wall stops and disappears there too.
 
@@ -512,6 +521,9 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | A voice message shows the waveform but stays silent | It's on a silent screen, or the browser blocked autoplay. The kiosk allows it; a browser you opened yourself may not, so click once on the page. |
 | Guests can't record a voice message | Check **Allow voice messages** in Settings. Some phones' browsers can't open the recorder: use **choose a recording you already have**. |
 | The wall is blank or broken on a BrightSign | Update the player to the latest BrightSign OS 9. Open the URL on a laptop on the same Wi-Fi to rule out the network. Turn on local storage in the HTML5 state. |
+| The Surface Hub has no **Leave a message** button | Open `https://gradshow.internal/listen/?booth=1` (with `https` and `?booth=1`). The page says why if the booth is off: HTTPS missing, the booth switched off in Settings, or the Hub isn't on the staff network. |
+| The booth says it can't use the microphone | IT needs to allow it (Edge policy *AudioCaptureAllowedUrls*), and Teams may be holding the microphone. Test before the show; the listening station works without the booth. |
+| Screens are slow to show new videos, or uploads crawl | See [docs/NETWORK-TRAFFIC.md](docs/NETWORK-TRAFFIC.md): wire the screens, cap each guest on the access point, lower **Largest video upload**. |
 | The Surface Hub can't open `gradshow.internal` | It isn't on the staff Wi-Fi, or Edge treated the name as a search: type `http://` first. Fallback: `http://10.42.0.1/listen/`. |
 | "Build the afterglow" fails | The message says why. "No space left" means the SD card is full: build onto a USB stick from the command line with `--out`. |
 | No QR code on the wall | Set **QR / upload link** in Settings, and make sure **Show the QR code** and **Upload page** are on. |
@@ -533,7 +545,7 @@ web/display/               the wall (HTML/CSS/JS)
 web/admin/                 moderation page
 web/admin/cards/           printable afterglow QR cards
 web/submit/                phone upload page (photos, videos, voice messages)
-web/listen/                listening station for voice messages
+web/listen/                listening station for voice messages, and the voice booth (?booth=1)
 web/assets/                shared CSS, helpers, fonts, QR generator (qrcode-generator, MIT)
 deploy/nginx-gradwall.conf nginx site
 deploy/gradwall.service    systemd service
@@ -547,5 +559,6 @@ install.sh                 one-step Pi installer (no Docker)
 Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
 docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh
 docs/show-day-checklist.html  printable show-day checklist (4 pages)
+docs/NETWORK-TRAFFIC.md    how much traffic the show makes, and how to keep it flowing
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
 ```

@@ -7,7 +7,7 @@
 <!--
   Printable show-day checklist. Open it in a browser and print (US Letter or A4, 100%, portrait,
   "Background graphics" on for the accent marks). Written for the set-up in the README: server Pi,
-  access point, a projector Pi with sound, two BrightSign players and a Surface Hub listening station.
+  access point, a projector Pi with sound, two BrightSign players and a Surface Hub listening station and voice booth.
 -->
 <style>
 @font-face { font-family: "Archivo"; font-weight: 100 900; font-stretch: 62% 125%; src: url(../web/assets/fonts/archivo-latin-standard-normal.woff2) format("woff2"); }
@@ -132,7 +132,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
       <li><div><b>QR cards printed</b> at 100% / actual size (<code>/admin/cards/</code>). One test card scanned with a phone.</div></li>
       <li class="key"><div><b>HTTPS:</b> the show's CA installed on every device that opens the moderation page; padlock shows, no warning.
         <span class="sub">Certificate end date written in the key details above. If it runs out before the show, run <code>setup-https.sh</code> again.</span></div></li>
-      <li><div><b>Surface Hub:</b> IT has turned on Edge, joined it to the staff Wi-Fi, and told you its sleep and session timeouts.</div></li>
+      <li><div><b>Surface Hub:</b> IT has turned on Edge, joined it to the staff Wi-Fi, and told you its sleep and session timeouts. For the booth: the show's CA installed and the microphone allowed for <code>https://gradshow.internal</code>.</div></li>
       <li><div><b>BrightSign:</b> both presentations published (HTML5 state, local storage on), player OS updated.</div></li>
       <li><div><b>Phone test at home:</b> one iPhone and one Android each send a photo, a video and a voice message.
         <span class="sub">On a Pi 2, time how long an iPhone video takes to appear in Pending.</span></div></li>
@@ -186,7 +186,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
         <tr><td class="box"><i></i></td><td>Projector</td><td>Wall, <b>with sound</b></td><td>In <b>Screens</b> as "Projector"; speakers at a sensible level</td><td></td></tr>
         <tr><td class="box"><i></i></td><td>BrightSign 1</td><td>Wall, silent</td><td>In <b>Screens</b>; shows posts, not a blank page</td><td></td></tr>
         <tr><td class="box"><i></i></td><td>BrightSign 2</td><td>Wall, silent</td><td>In <b>Screens</b>; right way up (portrait or landscape)</td><td></td></tr>
-        <tr><td class="box"><i></i></td><td>Surface Hub</td><td>Listening station</td><td><b>Check by eye</b>: Edge, full screen, <code>http://gradshow.internal/listen/</code></td><td>—</td></tr>
+        <tr><td class="box"><i></i></td><td>Surface Hub</td><td>Listening station + booth</td><td><b>Check by eye</b>: Edge, full screen, <code>https://gradshow.internal/listen/?booth=1</code></td><td>—</td></tr>
       </tbody>
     </table>
     <p class="note">The <b>Screens</b> button in the admin page should say <b>3 screens live</b>. The listening station doesn't report there, so look at the Surface Hub yourself. <b>Signal</b> on a Pi: <code>nmcli -f IN-USE,SSID,SIGNAL dev wifi</code>: 60 or more is solid; under 40, move the access point closer or higher.</p>
@@ -197,6 +197,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
     <ul class="check">
       <li><div><b>Phone test from the far corners:</b> scan the wall's QR code, join the upload Wi-Fi, send a photo, a short video and a voice message. All three arrive in Pending.</div></li>
       <li><div><b>Approve them:</b> they appear on the walls; the video and voice message play with sound on the projector; the voice message is at the listening station.</div></li>
+      <li><div><b>Booth test:</b> on the Surface Hub, <b>Leave a message</b>, record a few words, send. It arrives in Pending as "Recorded at the booth".</div></li>
       <li><div><b>Drop-out test:</b> unplug one screen. Within 20 s <b>Screens</b> turns red and names it. Plug it back in; it rejoins by itself.</div></li>
       <li><div><b>Moment test:</b> Moment › A message, 1 minute. Every wall switches together about 7 s later. <b>End now</b>.</div></li>
       <li><div><b>Panic button test:</b> click <b>Wall is live</b>: the walls show only the title card. Click again to resume.</div></li>
@@ -266,7 +267,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
       <tbody>
         <tr><td>Something wrong is on the wall</td><td>Un-approve it (it comes down in about 5 s), or click <b>Wall is live</b> to hide everything at once. Click again to resume.</td></tr>
         <tr><td>A screen shows red under Screens</td><td>Check its power and HDMI. It rejoins by itself once it's back on the Wi-Fi. A BrightSign: power-cycle it. A Pi: <code>Ctrl</code>+<code>R</code> reloads the wall.</td></tr>
-        <tr><td>Surface Hub back on its home screen</td><td>Open Edge, type <code>http://gradshow.internal/listen/</code> (with the <code>http://</code>), full screen. Fallback: <code>http://10.42.0.1/listen/</code>.</td></tr>
+        <tr><td>Surface Hub back on its home screen</td><td>Open Edge, type <code>https://gradshow.internal/listen/?booth=1</code>, full screen. Without the booth: <code>http://10.42.0.1/listen/</code>.</td></tr>
         <tr><td>Internet drops</td><td>Nothing to do in a hurry: the wall, uploads and moderation keep working. Only new social posts wait. Check the adapter or the tethered phone.</td></tr>
         <tr><td>Guests' phones don't open the upload page</td><td>Check they joined <b>GradShow-Share</b>, then open <code>http://gradshow.internal</code>. iPhone: "Use without internet". Android: "Keep Wi-Fi connection".</td></tr>
         <tr><td>No sound on the projector</td><td>Check the speakers, the Pi's volume and output (right-click the speaker icon: HDMI or headphones), then reload the wall.</td></tr>

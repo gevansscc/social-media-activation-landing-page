@@ -99,6 +99,9 @@ class T(unittest.TestCase):
         self.assertFalse(app.can_copy_video({**h264, "codec_name": "hevc"}))         # iPhone HEVC: convert
         self.assertFalse(app.can_copy_video({**h264, "width": 3840, "height": 2160}))  # 4K: shrink
         self.assertFalse(app.can_copy_video({**h264, "side_data_list": [{"rotation": -90}]}))  # sideways phone clip
+        self.assertTrue(app.can_copy_video({**h264, "bit_rate": "4000000"}))                  # light enough to keep
+        self.assertFalse(app.can_copy_video({**h264, "bit_rate": "15000000"}))                # phone bitrate: re-encode
+        self.assertFalse(app.can_copy_video(h264, {"format": {"bit_rate": "15000000"}}))       # file-level rate counts too
         self.assertEqual(app.stream_rotation({"tags": {"rotate": "90"}}), 90)
 
     def test_video_falls_back_without_ffmpeg(self):
@@ -183,6 +186,13 @@ class T(unittest.TestCase):
             app.ingest({"source": "submit", "source_id": f"m{i}", "text": "hi", "created_at": "2026-05-01T18:00:00Z"}, s, fetch_media=False)
         app.DB.execute("UPDATE posts SET status='approved'"); app.DB.commit()
         return s
+
+    def test_booth_only_on_staff_network(self):
+        self.assertTrue(app.on_staff_network("10.42.0.57"))      # a screen on the staff Wi-Fi
+        self.assertTrue(app.on_staff_network("127.0.0.1"))       # the laptop try-out
+        self.assertFalse(app.on_staff_network("10.43.0.57"))     # a guest's phone on the upload Wi-Fi
+        self.assertFalse(app.on_staff_network("192.168.1.5"))    # the venue network
+        self.assertFalse(app.on_staff_network("not-an-ip"))
 
     def test_parse_milestones(self):
         self.assertEqual(app.parse_milestones("50, 25 25,x, 0, -3 100"), [25, 50, 100])

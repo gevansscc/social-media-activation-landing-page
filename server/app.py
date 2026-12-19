@@ -19,6 +19,7 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import re
@@ -53,6 +54,8 @@ MAX_BODY_BYTES = 16 * 1024 * 1024
 MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024   # keep in step with client_max_body_size in the nginx sites
 VIDEO_LONG_SIDE = 1280                        # converted videos are at most 1280 px on the long side (720p)
 VIDEO_COPY_LONG_SIDE = 1920                   # H.264 up to 1080p is kept as it is (only trimmed): no re-encoding
+VIDEO_COPY_MAX_BPS = 6_000_000                # ...unless it is heavier than this: phone clips (10-17 Mbps) are re-encoded
+                                              # to 720p (~2-3 Mbps) so every screen playing them is light on the Wi-Fi
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
 
@@ -79,10 +82,11 @@ DEFAULT_SETTINGS = {
     "afterglow_card_line": "Relive the show: every photo, video and voice message.",
     # Milestones: every screen celebrates when the count of posts on the wall reaches one of these
     "milestones_on": True,
+    "booth_on": True,           # the voice booth on the listening station (Surface Hub, /listen/?booth=1)
     "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
-                   "audio": True, "max_audio_seconds": 60},
+                   "audio": True, "max_audio_seconds": 60, "max_video_mb": 200},
         "mastodon": {"enabled": False, "instances": "mastodon.social"},
         "bluesky": {"enabled": False, "handle": "", "app_password": ""},
         "instagram": {"enabled": False, "user_id": "", "access_token": "", "graph_version": "v23.0"},
@@ -243,11 +247,23 @@ def stream_rotation(st):
         return 0
 
 
-def can_copy_video(st):
+def video_bitrate(st, info=None):
+    """The video's bit rate in bits/s, from the stream or else the whole file; 0 if ffprobe doesn't say."""
+    for v in (st.get("bit_rate"), ((info or {}).get("format") or {}).get("bit_rate")):
+        try:
+            if int(v) > 0:
+                return int(v)
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
+def can_copy_video(st, info=None):
     """True if the wall can play this stream as it is, so it only needs trimming (no re-encode)."""
     w, h = int(st.get("width") or 0), int(st.get("height") or 0)
     return (st.get("codec_name") == "h264" and st.get("pix_fmt") in ("yuv420p", "yuvj420p")
-            and 0 < max(w, h) <= VIDEO_COPY_LONG_SIDE and min(w, h) <= 1080 and stream_rotation(st) == 0)
+            and 0 < max(w, h) <= VIDEO_COPY_LONG_SIDE and min(w, h) <= 1080 and stream_rotation(st) == 0
+            and video_bitrate(st, info) <= VIDEO_COPY_MAX_BPS)
 
 
 def nice():
@@ -277,7 +293,7 @@ def convert_video(src, key, max_seconds, protocols="file", sound=False):
         cmd += ["-map", "0:a:0", "-af", LOUDNORM + ",aresample=48000", "-c:a", "aac", "-b:a", "128k", "-ac", "2"]
     else:
         cmd += ["-an"]
-    if can_copy_video(st):
+    if can_copy_video(st, info):
         cmd += ["-c:v", "copy"]
     else:
         L = VIDEO_LONG_SIDE
@@ -614,6 +630,16 @@ def max_audio_seconds(settings):
         return 60
 
 
+def max_upload_bytes(settings):
+    """Largest video or recording a phone may send (Settings; at most MAX_VIDEO_UPLOAD_BYTES, which nginx allows).
+    Lower it to keep big phone videos off a busy Wi-Fi: the upload page checks before sending anything."""
+    try:
+        mb = max(10, min(MAX_VIDEO_UPLOAD_BYTES // 1048576, int(settings["sources"]["submit"].get("max_video_mb") or 200)))
+    except (TypeError, ValueError):
+        mb = MAX_VIDEO_UPLOAD_BYTES // 1048576
+    return mb * 1048576
+
+
 def max_video_seconds(settings):
     try:
         return max(3, min(60, int(settings["sources"]["submit"].get("max_video_seconds") or 20)))
@@ -819,6 +845,25 @@ def videos_open(s):
 def audio_open(s):
     sub = s["sources"]["submit"]
     return bool(sub.get("enabled") and sub.get("audio", True) and video_tools())
+
+
+def booth_open(s):
+    """The voice booth works even when the phone upload page is off (e.g. internal uploads only)."""
+    return bool(s.get("booth_on", True) and s["sources"]["submit"].get("audio", True) and video_tools())
+
+
+# The staff network (both network scripts use it). Only screens there can use the voice booth: guests'
+# phones are on 10.43.0.x, and nginx sets X-Real-IP itself, so they can't claim otherwise.
+STAFF_NET = ipaddress.ip_network("10.42.0.0/24")
+BOOTH_LIMIT = 30          # booth messages per 10 minutes (phones: 6). One screen, a queue of guests.
+
+
+def on_staff_network(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return a.is_loopback or a in STAFF_NET
 
 
 def process_upload(path, item):
@@ -1030,7 +1075,9 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, separators=(",", ":")).encode()
         if etag:
             tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
-            if self.headers.get("If-None-Match") == tag:
+            # nginx's gzip marks the tag weak (W/"..."); the content is the same, so it still matches.
+            sent = [t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")]
+            if tag in sent:
                 self.send_response(304)
                 self.send_header("X-Server-Time", str(int(time.time() * 1000)))
                 self.send_header("ETag", tag)
@@ -1216,7 +1263,7 @@ class Handler(BaseHTTPRequestHandler):
             "max_video_seconds": max_video_seconds(s),
             "audio_enabled": audio_open(s),
             "max_audio_seconds": max_audio_seconds(s),
-            "max_video_mb": MAX_VIDEO_UPLOAD_BYTES // (1024 * 1024),
+            "max_video_mb": max_upload_bytes(s) // 1048576,
             "afterglow_ask": bool(s.get("afterglow_ask", True)),
         }})
 
@@ -1264,27 +1311,38 @@ class Handler(BaseHTTPRequestHandler):
         X-Post-Kind: video (default) or audio (a voice message: only the sound is kept)."""
         s = get_settings()
         kind = "audio" if (self.headers.get("X-Post-Kind") or "").lower() == "audio" else "video"
-        if kind == "video" and not videos_open(s):
-            raise ApiError(403, "Video uploads are closed right now")
-        if kind == "audio" and not audio_open(s):
-            raise ApiError(403, "Voice messages are closed right now")
         ip = self.client_ip()
-        hits = [t for t in SUBMIT_HITS.get(ip, []) if time.time() - t < 600]
-        if len(hits) >= 6:
-            raise ApiError(429, "You've shared a lot. Give it a few minutes and try again.")
+        booth = self.headers.get("X-Post-Booth") == "1"
+        if booth:
+            # The voice booth (a shared screen on the staff network): its own, larger allowance.
+            if not on_staff_network(ip):
+                raise ApiError(403, "The voice booth only works on the show's own screens")
+            if not booth_open(s):
+                raise ApiError(403, "The voice booth is closed right now")
+            kind, limit_key, limit = "audio", "booth:" + ip, BOOTH_LIMIT
+        else:
+            if kind == "video" and not videos_open(s):
+                raise ApiError(403, "Video uploads are closed right now")
+            if kind == "audio" and not audio_open(s):
+                raise ApiError(403, "Voice messages are closed right now")
+            limit_key, limit = ip, 6
+        hits = [t for t in SUBMIT_HITS.get(limit_key, []) if time.time() - t < 600]
+        if len(hits) >= limit:
+            raise ApiError(429, "Lots of messages just now! Give it a few minutes and try again." if booth
+                           else "You've shared a lot. Give it a few minutes and try again.")
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
         if n <= 0:
             raise ApiError(411, "Nothing was received")
-        if n > MAX_VIDEO_UPLOAD_BYTES:
-            raise ApiError(413, f"That file is too big (over {MAX_VIDEO_UPLOAD_BYTES // 1048576} MB). Try a shorter one.")
+        if n > max_upload_bytes(s):
+            raise ApiError(413, f"That file is too big (over {max_upload_bytes(s) // 1048576} MB). Try a shorter one.")
         hdr = lambda k, lim: urllib.parse.unquote(self.headers.get(k) or "").strip()[:lim]  # noqa: E731
         name, handle, text = hdr("X-Post-Name", 60), hdr("X-Post-Handle", 60), hdr("X-Post-Text", 500)
         if handle and not handle.startswith("@"):
             handle = "@" + handle
-        source_id = secrets.token_hex(8)
+        source_id = ("booth-" if booth else "") + secrets.token_hex(8)
         incoming = DATA_DIR / "incoming"
         incoming.mkdir(exist_ok=True)
         path = incoming / (source_id + ".upload")
@@ -1306,7 +1364,7 @@ class Handler(BaseHTTPRequestHandler):
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        SUBMIT_HITS[ip] = hits + [time.time()]
+        SUBMIT_HITS[limit_key] = hits + [time.time()]
         item = {"source": "submit", "source_id": source_id, "author_name": name, "author_handle": handle,
                 "text": text, "media_type": kind, "media_count": 1, "created_at": now_iso(),
                 "archive_ok": (self.headers.get("X-Post-Archive") == "1") if s.get("afterglow_ask", True) else None}
@@ -1317,7 +1375,9 @@ class Handler(BaseHTTPRequestHandler):
         """Approved voice messages, for the headphone listening station. Hidden along with the wall."""
         s = get_settings()
         cfg = {"title": s["title"], "hashtag": clean_tag(s["hashtag"]), "accent": s["accent"], "paused": s["paused"],
-               "pause_message": s["pause_message"]}
+               "pause_message": s["pause_message"],
+               "booth": booth_open(s) and on_staff_network(self.client_ip()), "max_audio_seconds": max_audio_seconds(s),
+               "afterglow_ask": bool(s.get("afterglow_ask", True))}
         posts = []
         if not s["paused"]:
             with DB_LOCK:
@@ -1435,7 +1495,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "The afterglow address must start with https:// (or http://)")
         if "milestones" in body:
             cur["milestones"] = ", ".join(str(m) for m in parse_milestones(cur["milestones"]))
-        for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex", "milestones_on"):
+        for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex", "milestones_on", "booth_on"):
             if k in body:
                 cur[k] = bool(body[k])
         for src, fields in (body.get("sources") or {}).items():
@@ -1450,6 +1510,11 @@ class Handler(BaseHTTPRequestHandler):
                     v = ""
                 if f in ("enabled", "video", "video_sound", "audio"):
                     v = bool(v)
+                elif f == "max_video_mb":
+                    try:
+                        v = max(10, min(MAX_VIDEO_UPLOAD_BYTES // 1048576, int(v)))
+                    except (TypeError, ValueError):
+                        raise ApiError(400, "Largest video upload must be a number of MB (10 to 200)") from None
                 elif f in ("max_video_seconds", "max_audio_seconds"):
                     lo, hi = (3, 60) if f == "max_video_seconds" else (5, 180)
                     try:

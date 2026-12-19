@@ -178,10 +178,16 @@
         <label class="switch"><input type="checkbox" name="sources.submit.video"> Allow videos</label>
         <label>Longest video on the wall <span class="hint">seconds; longer clips are trimmed</span>
           <input name="sources.submit.max_video_seconds" type="number" min="3" max="60" class="inline-num"></label>
+        <label>Largest video upload <span class="hint">MB, 10 to 200; lower it if the Wi-Fi is busy (docs/NETWORK-TRAFFIC.md)</span>
+          <input name="sources.submit.max_video_mb" type="number" min="10" max="200" class="inline-num"></label>
         <label class="switch"><input type="checkbox" name="sources.submit.video_sound"> Keep the sound in videos</label>
         <label class="switch"><input type="checkbox" name="sources.submit.audio"> Allow voice messages</label>
         <label>Longest voice message <span class="hint">seconds; longer ones are trimmed</span>
           <input name="sources.submit.max_audio_seconds" type="number" min="5" max="180" class="inline-num"></label>
+        <label class="switch"><input type="checkbox" name="booth_on"> Voice booth at the listening station</label>
+        <p class="hint">A touch screen on the staff Wi-Fi (the Surface Hub) records voice messages itself, with its microphone. Open
+          <code>https://gradshow.internal/listen/?booth=1</code> on it: it needs HTTPS (README, section 3, A4). Works even with
+          the upload page off. Booth messages wait in Pending like any other.</p>
         <p class="hint">Every video and voice message is converted on the server Pi before it reaches Pending: it plays on every
           screen, sound is set to one steady volume, and the location saved by the phone is removed. Sound only plays on
           screens set up with speakers (<code>?sound=1</code>) and at the listening station (<a href="/listen/" target="_blank">open it ↗</a>).

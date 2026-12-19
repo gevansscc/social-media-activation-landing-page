@@ -38,6 +38,42 @@
   .text:empty { display: none; }
   .empty { grid-column: 1 / -1; padding: 80px 0; text-align: center; color: #8d8a84; font-size: 22px; }
   .empty b { display: block; color: #f3f1ec; font-size: 34px; margin-bottom: 8px; }
+
+  /* ---- the voice booth (?booth=1, on a touch screen with a microphone, over https) */
+  .rec-open { display: flex; align-items: center; gap: 14px; padding: 18px 30px 18px 22px; border: 0; border-radius: 999px;
+    background: var(--accent); color: var(--on-accent); font: 800 24px/1 var(--sans); cursor: pointer; }
+  .rec-open::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: currentColor; }
+  .booth-note { padding: 10px 40px; background: #3a2a06; color: #ffd98a; font-size: 15px; }
+  .booth { position: fixed; inset: 0; z-index: 10; background: #0c0c0c; display: flex; flex-direction: column;
+    padding: 48px 64px 56px; overflow: auto; }
+  .booth .eyebrow { display: flex; justify-content: space-between; }
+  .booth > div { flex: 1; display: flex; flex-direction: column; justify-content: center; max-width: 1400px; }
+  .booth h2 { margin: 0; font-weight: 850; font-stretch: 62%; text-transform: uppercase; font-size: clamp(64px, 9vw, 150px); line-height: .84; }
+  .booth h2 em { font-style: normal; color: var(--accent); }
+  .booth .say { margin: 26px 0 0; font-size: 28px; line-height: 1.3; max-width: 30em; color: #c9c6bf; }
+  .booth .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 44px 0 0; }
+  .big { min-height: 84px; padding: 0 44px; border-radius: 999px; border: 0; background: var(--accent); color: var(--on-accent);
+    font: 800 28px/1 var(--sans); cursor: pointer; display: inline-flex; align-items: center; gap: 16px; }
+  .big.ghost { background: transparent; color: #f3f1ec; border: 2px solid #4a4844; }
+  .big:disabled { opacity: .45; cursor: default; }
+  .big.recdot::before { content: ""; width: 26px; height: 26px; border-radius: 50%; background: currentColor; }
+  .big.stopsq::before { content: ""; width: 22px; height: 22px; border-radius: 3px; background: currentColor; }
+  .count { font-weight: 850; font-stretch: 62%; font-size: clamp(200px, 30vw, 420px); line-height: .8; color: var(--accent); margin: 0; }
+  .timer { font: 500 64px/1 var(--mono); color: var(--accent); margin: 0 0 18px; display: flex; align-items: center; gap: 22px; }
+  .timer::before { content: ""; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .meter { width: 100%; height: 220px; display: block; }
+  .form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px 28px; margin-top: 34px; max-width: 1200px; }
+  .form label { display: grid; gap: 10px; font-size: 20px; color: #c9c6bf; }
+  .form label i { font-style: normal; color: #8d8a84; }
+  .form input[type=text] { font: 26px/1.2 var(--sans); padding: 18px 20px; border-radius: 14px; border: 2px solid #3a3936; background: #151514; color: #f3f1ec; }
+  .form input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .tick { grid-column: 1 / -1; display: flex !important; grid-template-columns: none; align-items: center; gap: 16px !important; font-size: 22px !important; color: #f3f1ec !important; cursor: pointer; }
+  .tick input { width: 34px; height: 34px; accent-color: var(--accent); flex: none; }
+  .err { color: #ff8a80; font-size: 22px; margin: 18px 0 0; }
+  .bar { height: 10px; border-radius: 5px; background: #2a2927; overflow: hidden; margin-top: 30px; max-width: 900px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  @media (max-width: 900px) { .booth { padding: 32px 28px; } .form { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -47,11 +83,61 @@
     <h1>Voice messages <span id="tag"></span></h1>
   </div>
   <div class="tools">
+    <button type="button" class="rec-open" id="recOpen" hidden>Leave a message</button>
     <span class="hp">Put on the headphones, then tap a message.</span>
     <label class="auto"><input type="checkbox" id="auto" checked> Play the next one</label>
   </div>
 </header>
+<p class="booth-note" id="boothNote" hidden></p>
 <main id="list" aria-live="polite"></main>
+
+<!-- The voice booth: one screen, many guests. Nothing is kept on the screen after a message is sent or abandoned. -->
+<section class="booth" id="booth" hidden aria-live="polite">
+  <p class="eyebrow"><span id="bTitle">Voice booth</span><span id="bTag"></span></p>
+  <div id="bIntro">
+    <h2>Leave a <em>voice message</em></h2>
+    <p class="say">Up to <span class="bMax">60</span> seconds: congratulations, a memory, a shout-out. Our team listens to it, then it's played at the show.</p>
+    <div class="acts"><button type="button" class="big recdot" id="bStart">Start recording</button>
+      <button type="button" class="big ghost" data-bclose>Not now</button></div>
+  </div>
+  <div id="bAsk" hidden>
+    <h2>One moment…</h2>
+    <p class="say">Getting the microphone ready.</p>
+  </div>
+  <div id="bCount" hidden><p class="count" id="bNum">3</p><p class="say">Recording starts in a moment. Speak towards the screen.</p></div>
+  <div id="bRec" hidden>
+    <p class="timer" id="bTime">0:60</p>
+    <canvas class="meter" id="bMeter" width="1600" height="220"></canvas>
+    <div class="acts"><button type="button" class="big stopsq" id="bStop">Stop</button>
+      <button type="button" class="big ghost" id="bAbort">Cancel</button></div>
+  </div>
+  <div id="bReview" hidden>
+    <h2>How does it <em>sound?</em></h2>
+    <div class="acts" style="margin-bottom:0"><button type="button" class="big" id="bPlay">▶ Play it back</button>
+      <button type="button" class="big ghost recdot" id="bAgain">Record again</button></div>
+    <form class="form" id="bForm" autocomplete="off">
+      <label><span>Your name <i>(optional)</i></span><input type="text" id="bName" maxlength="60" autocomplete="off"></label>
+      <label><span>A few words <i>(optional)</i></span><input type="text" id="bText" maxlength="140" autocomplete="off"></label>
+      <label class="tick"><input type="checkbox" id="bOk"> It's OK to play this at the show.</label>
+      <label class="tick" id="bKeepRow"><input type="checkbox" id="bKeep"> Also keep it in the show's online archive after the event.</label>
+    </form>
+    <p class="err" id="bErr" hidden></p>
+    <div class="bar" id="bBar" hidden><i></i></div>
+    <div class="acts"><button type="button" class="big" id="bSend">Send it</button>
+      <button type="button" class="big ghost" id="bDiscard">Delete it</button></div>
+  </div>
+  <div id="bDone" hidden>
+    <h2>Thank <em>you!</em></h2>
+    <p class="say">Your message is in the queue. Once our team has listened to it, it'll be played at the show.</p>
+    <div class="acts"><button type="button" class="big ghost" data-bclose>Done</button></div>
+  </div>
+  <div id="bFail" hidden>
+    <h2>Hmm.</h2>
+    <p class="say" id="bFailMsg"></p>
+    <div class="acts"><button type="button" class="big" id="bRetry">Try again</button>
+      <button type="button" class="big ghost" data-bclose>Not now</button></div>
+  </div>
+</section>
 <script src="/assets/common.js"></script>
 <script>
 (() => {
@@ -141,7 +227,8 @@
       list.replaceChildren(el("p", "empty"));
       const e = list.firstChild;
       e.append(el("b", null, cfg.paused ? "Back soon" : "No messages yet"),
-        cfg.paused ? (cfg.pause_message || "") : `Scan the QR code on the wall to leave one with #${cfg.hashtag}.`);
+        cfg.paused ? (cfg.pause_message || "") : boothOn ? "Tap Leave a message to record the first one."
+          : `Scan the QR code on the wall to leave one with #${cfg.hashtag}.`);
       return;
     }
     // Keep existing cards (and whatever is playing); add new ones in order.
@@ -161,9 +248,198 @@
       $("tag").textContent = "#" + d.config.hashtag;
       document.title = `Voice messages · #${d.config.hashtag}`;
       posts = d.posts;
+      setupBooth(d.config);
       render(d.config);
     } catch (_) { /* server restarting: try again on the next tick */ }
   }
+  // ------------------------------------------------------------ the voice booth
+  // Turned on per screen with ?booth=1, and in Settings. Browsers only allow the microphone over https.
+  const WANT_BOOTH = new URLSearchParams(location.search).get("booth") === "1";
+  let boothOn = false, maxSecs = 60;
+  let stream = null, rec = null, chunks = [], blob = null, blobUrl = "", player = null;
+  let ac = null, raf = 0, tick = 0, idle = 0, loud = 0, startedAt = 0;
+
+  function setupBooth(cfg) {
+    if (!WANT_BOOTH) return;
+    const can = window.isSecureContext && navigator.mediaDevices && window.MediaRecorder;
+    const note = $("boothNote");
+    note.hidden = true;
+    if (!can) {
+      note.textContent = location.protocol === "http:"
+        ? "Voice booth: open this page over https:// (README, section 3, A4). Browsers only allow the microphone on secure pages."
+        : "Voice booth: this browser can't record sound.";
+      note.hidden = false;
+    } else if (!cfg.booth) {
+      note.textContent = "Voice booth: turned off in Settings, or this screen isn't on the staff Wi-Fi.";
+      note.hidden = false;
+    }
+    boothOn = !!(can && cfg.booth);
+    maxSecs = cfg.max_audio_seconds || 60;
+    document.querySelectorAll(".bMax").forEach(n => n.textContent = maxSecs);
+    $("bKeepRow").hidden = !cfg.afterglow_ask;
+    $("bTitle").textContent = cfg.title; $("bTag").textContent = "#" + cfg.hashtag;
+    $("recOpen").hidden = !boothOn;
+    if (!boothOn && !$("booth").hidden && $("bRec").hidden) closeBooth();   // turned off in Settings meanwhile
+  }
+
+  const STEPS = ["bIntro", "bAsk", "bCount", "bRec", "bReview", "bDone", "bFail"];
+  function step(id) {
+    STEPS.forEach(s => $(s).hidden = s !== id);
+    poke();
+  }
+  // Walk away mid-way and the booth tidies itself up: nothing is left for the next guest to find.
+  function poke() {
+    clearTimeout(idle);
+    if ($("booth").hidden || !$("bRec").hidden) return;
+    idle = setTimeout(closeBooth, $("bDone").hidden ? 90000 : 12000);
+  }
+  ["pointerdown", "keydown", "input"].forEach(t => $("booth").addEventListener(t, poke));
+
+  function openBooth() { stop(); $("booth").hidden = false; step("bIntro"); }
+  function closeBooth() {
+    clearTimeout(idle); clearInterval(tick);
+    stopMic(); forget();
+    $("booth").hidden = true;
+  }
+  function forget() {
+    if (player) { player.pause(); player = null; }
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    blob = null; blobUrl = ""; chunks = [];
+    $("bForm").reset(); $("bErr").hidden = true; $("bBar").hidden = true;
+    $("bPlay").textContent = "▶ Play it back";
+  }
+  function stopMic() {
+    cancelAnimationFrame(raf);
+    if (rec && rec.state !== "inactive") { rec.onstop = null; rec.stop(); }
+    rec = null;
+    if (stream) stream.getTracks().forEach(t => t.stop());   // the microphone light goes off between guests
+    stream = null;
+    if (ac) { ac.close().catch(() => {}); ac = null; }
+  }
+  function fail(msg) { stopMic(); $("bFailMsg").textContent = msg; step("bFail"); }
+
+  const TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+
+  async function startRecording() {
+    forget();
+    step("bAsk");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      return fail(e && e.name === "NotAllowedError"
+        ? "The microphone isn't allowed on this screen. Please ask a member of staff."
+        : "The microphone isn't available right now. Please ask a member of staff.");
+    }
+    if ($("booth").hidden) return stopMic();          // closed while the browser was asking
+    for (let n = 3; n > 0; n--) {
+      $("bNum").textContent = n; step("bCount");
+      await new Promise(r => setTimeout(r, 900));
+      if ($("booth").hidden) return stopMic();
+    }
+    const type = TYPES.find(t => MediaRecorder.isTypeSupported(t)) || "";
+    rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    chunks = []; loud = 0;
+    rec.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
+    rec.onstop = finished;
+    rec.start(1000);
+    startedAt = performance.now();
+    step("bRec");
+    meter();
+    const left = () => Math.max(0, maxSecs - Math.floor((performance.now() - startedAt) / 1000));
+    const show = () => { const l = left(); $("bTime").textContent = `${Math.floor(l / 60)}:${String(l % 60).padStart(2, "0")}`; if (!l) stopRecording(); };
+    show(); tick = setInterval(show, 250);
+  }
+
+  function stopRecording() { clearInterval(tick); if (rec && rec.state === "recording") rec.stop(); }
+
+  function finished() {
+    const secs = (performance.now() - startedAt) / 1000;
+    const type = (rec && rec.mimeType) || "audio/webm";
+    stopMic();
+    if (secs < 1.5) return fail("That was very short. Try again, and keep talking for a few seconds.");
+    if (loud < 4) return fail("We couldn't hear anything. Speak a little closer to the screen and try again.");
+    blob = new Blob(chunks, { type }); chunks = [];
+    blobUrl = URL.createObjectURL(blob);
+    step("bReview");
+  }
+
+  // A live level display in the accent colour, so guests can see the screen hears them.
+  function meter() {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ac.createAnalyser(); an.fftSize = 2048;
+    ac.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize), cv = $("bMeter"), g = cv.getContext("2d");
+    const bars = 80, hist = new Array(bars).fill(0);
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#ff5a1f";
+    let last = 0;
+    const draw = t => {
+      raf = requestAnimationFrame(draw);
+      if (t - last < 60) return;
+      last = t;
+      an.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+      const v = Math.min(1, peak / 90);
+      if (v > 0.08) loud++;
+      hist.push(v); hist.shift();
+      g.clearRect(0, 0, cv.width, cv.height);
+      const w = cv.width / bars;
+      hist.forEach((h, i) => {
+        const bh = Math.max(6, h * cv.height);
+        g.fillStyle = i === bars - 1 ? accent : (h > 0.08 ? accent : "#3a3936");
+        g.globalAlpha = 0.35 + 0.65 * (i / bars);
+        g.fillRect(i * w + w * 0.2, (cv.height - bh) / 2, w * 0.6, bh);
+      });
+      g.globalAlpha = 1;
+    };
+    raf = requestAnimationFrame(draw);
+  }
+
+  function send() {
+    if (!blob) return;
+    if (!$("bOk").checked) { $("bErr").textContent = "Please tick the box to say it's OK to play it at the show."; $("bErr").hidden = false; return; }
+    $("bErr").hidden = true;
+    if (player) player.pause();
+    const btn = $("bSend"), bar = $("bBar"), fill = bar.firstElementChild;
+    btn.disabled = true; btn.textContent = "Sending…"; bar.hidden = false; fill.style.width = "0";
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/submit-video");
+    x.setRequestHeader("Content-Type", blob.type || "application/octet-stream");
+    const fields = { "X-Post-Kind": "audio", "X-Post-Booth": "1", "X-Post-Name": $("bName").value, "X-Post-Text": $("bText").value,
+      "X-Post-Archive": $("bKeep").checked ? "1" : "0" };
+    for (const [k, v] of Object.entries(fields)) x.setRequestHeader(k, encodeURIComponent(v));
+    x.upload.onprogress = e => { if (e.lengthComputable) fill.style.width = Math.round(e.loaded / e.total * 100) + "%"; poke(); };
+    const done = () => { btn.disabled = false; btn.textContent = "Send it"; bar.hidden = true; };
+    x.onload = () => {
+      done();
+      let d = {}; try { d = JSON.parse(x.responseText); } catch (_) {}
+      if (x.status >= 200 && x.status < 300) { forget(); step("bDone"); }
+      else { $("bErr").textContent = d.error || "Something went wrong. Please try again."; $("bErr").hidden = false; }
+    };
+    x.onerror = () => { done(); $("bErr").textContent = "Couldn't reach the show's server. Please try again in a moment."; $("bErr").hidden = false; };
+    x.send(blob);
+  }
+
+  $("recOpen").onclick = openBooth;
+  document.querySelectorAll("[data-bclose]").forEach(b => b.onclick = closeBooth);
+  $("bStart").onclick = startRecording;
+  $("bRetry").onclick = startRecording;
+  $("bAgain").onclick = startRecording;
+  $("bStop").onclick = stopRecording;
+  $("bAbort").onclick = () => { clearInterval(tick); stopMic(); forget(); step("bIntro"); };
+  $("bDiscard").onclick = () => { forget(); step("bIntro"); };
+  $("bSend").onclick = send;
+  $("bOk").onchange = () => { if ($("bOk").checked) $("bErr").hidden = true; };
+  $("bForm").onsubmit = e => { e.preventDefault(); send(); };
+  $("bPlay").onclick = () => {
+    if (!blobUrl) return;
+    if (player && !player.paused) { player.pause(); $("bPlay").textContent = "▶ Play it back"; return; }
+    player = player || new Audio(blobUrl);
+    player.onended = () => { $("bPlay").textContent = "▶ Play it back"; };
+    player.currentTime = 0; player.play().catch(() => {});
+    $("bPlay").textContent = "■ Stop";
+  };
+
   load();
   setInterval(load, 10000);
 })();

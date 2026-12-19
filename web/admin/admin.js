@@ -113,7 +113,8 @@
     b.append(who);
     if (p.text && p.media) b.append(richText(el("p", "t"), p.text));
     const meta = el("div", "meta");
-    meta.append(el("span", null, SOURCE_LABEL[p.source] || p.source), el("span", null, timeAgo(p.created_at)));
+    const booth = p.id.startsWith("submit:booth-");
+    meta.append(el("span", null, booth ? "Recorded at the booth" : SOURCE_LABEL[p.source] || p.source), el("span", null, timeAgo(p.created_at)));
     if (tab === "all" || tab === "flagged") meta.append(el("span", "st st-" + p.status, p.status === "approved" ? "on wall" : p.status));
     const ag = agLabel(p);
     if (ag) { ag.title = p.archive_ok === 0 ? "The guest didn't want this kept after the show" : p.archive_hide ? "Left out of the afterglow" : "Goes in the afterglow"; meta.append(ag); }
