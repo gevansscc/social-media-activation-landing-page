@@ -10,13 +10,14 @@ services:
     restart: unless-stopped
     init: true
 
-    # Use the Pi's own network: nginx answers on 10.42.0.1 (staff) and 10.43.0.1:8080 (upload),
+    # Use the Pi's own network: nginx answers on 10.42.0.1 (staff; :443 too once HTTPS is set up) and 10.43.0.1:8080 (upload),
     # and the backend reaches Instagram/Bluesky/Mastodon through the Pi's internet uplink.
     network_mode: host
 
     env_file: /etc/gradwall.env      # GRADWALL_ADMIN_PASSWORD, and GRADWALL_DOMAIN if not the default
     volumes:
       - ./data:/opt/gradwall/data    # database + approved photos, kept on the Pi
+      - /etc/gradwall/tls:/etc/gradwall/tls:ro   # HTTPS certificate from deploy/setup-https.sh (the CA's key stays out)
       - /etc/localtime:/etc/localtime:ro
 
     # Locked down: read-only files, no extra privileges, only the abilities nginx and the start-up need.

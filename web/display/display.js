@@ -83,7 +83,7 @@
   function submitUrl() {
     if (cfg.submit_url) return cfg.submit_url;
     if (/^(localhost|127\.|\[?::1)/.test(location.hostname)) return "";   // phones can't reach "localhost"
-    return location.origin + "/submit/";
+    return "http://" + location.host + "/submit/";   // always http: guests' phones can't use the staff HTTPS
   }
 
   function renderConfig() {

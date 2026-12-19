@@ -5,9 +5,9 @@ set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST=/opt/gradwall
 
-echo "==> Installing nginx, python3 and ffmpeg (for videos)"
+echo "==> Installing nginx, python3, ffmpeg (for videos) and openssl (for HTTPS)"
 apt-get update -qq
-apt-get install -y -qq nginx python3 curl ffmpeg >/dev/null
+apt-get install -y -qq nginx python3 curl ffmpeg openssl >/dev/null
 
 echo "==> Creating service user and copying files to $DEST"
 id gradwall &>/dev/null || useradd --system --home-dir "$DEST" --shell /usr/sbin/nologin gradwall
@@ -19,7 +19,8 @@ fi
 mkdir -p "$DEST/data/media"
 chown -R gradwall:gradwall "$DEST/data"
 chmod 755 "$DEST" "$DEST/data" "$DEST/data/media"
-chmod +x "$DEST/deploy/kiosk.sh"
+chmod +x "$DEST/deploy/kiosk.sh" "$DEST/deploy/setup-https.sh"
+install -d -m 755 /etc/gradwall /etc/gradwall/tls   # HTTPS certificate, once deploy/setup-https.sh has made it
 
 if [ ! -f /etc/gradwall.env ]; then
   echo
@@ -60,5 +61,6 @@ echo "       sudo $DEST/deploy/setup-ap-network.sh --staff-ssid GradShow-Wall --
 echo "     Or with the Pi's own Wi-Fi (small rooms, Plan B):"
 echo "       sudo $DEST/deploy/setup-hotspot.sh --ssid GradShow-Wall --password 'choose-a-passphrase'"
 echo "     On the show network the server is then at http://gradshow.internal (fallback http://10.42.0.1)."
-echo "  2. Set up each screen Pi with deploy/setup-display.sh (see README, section 3)."
-echo "  3. Open http://gradshow.internal/admin/ > Settings and set the hashtag."
+echo "  2. HTTPS for the moderation page (optional, recommended):  sudo $DEST/deploy/setup-https.sh"
+echo "  3. Set up each screen Pi with deploy/setup-display.sh (see README, section 3)."
+echo "  4. Open http://gradshow.internal/admin/ > Settings and set the hashtag."

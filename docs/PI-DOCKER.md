@@ -110,6 +110,12 @@ sudo /opt/gradwall/deploy/setup-ap-network.sh --staff-ssid GradShow-Wall --guest
 
 If the connection drops: set up the access point from the printed sheet, join your laptop to **GradShow-Wall**, then `ssh yourname@10.42.0.1` and `tmux attach` to see the rest of the output, including the access point setup sheet.
 
+Then turn on HTTPS for the moderation page (README section 3, A4; the same command as without Docker):
+
+```bash
+sudo /opt/gradwall/deploy/setup-https.sh
+```
+
 Then set up the screen Pis (README section 3, B) and do the walk test (C).
 
 ---
@@ -124,6 +130,7 @@ Then set up the screen Pis (README section 3, B) and do the walk test (C).
 - The backend runs as an unprivileged user. nginx's workers run as `www-data`.
 - It drops every Linux privilege except the few nginx needs to start, and it can't gain new ones.
 - It doesn't open its own ports. It uses the Pi's network directly, so the Pi's upload-network firewall protects it exactly as before.
+- With HTTPS on, it sees only `/etc/gradwall/tls` (the server certificate and its key, read-only). The show CA's own key stays on the host in `/etc/gradwall/ca`.
 
 **Docker's own settings** (`docker/daemon.json`, installed to `/etc/docker/daemon.json`):
 

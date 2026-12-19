@@ -166,6 +166,38 @@ sudo /opt/gradwall/deploy/setup-hotspot.sh --ssid GradShow-Wall --password 'long
 
 **The friendly name** (`--domain`, either script): keep the `.internal` ending. It's reserved for private networks (ICANN, 2024), so it can't clash with a real website. Avoid endings such as `.app` and `.dev`, which browsers only open over HTTPS (the scripts refuse them), and `.local`, which many Android phones ignore. A name under a domain the program already owns (e.g. `wall.yourschool.edu`) also works.
 
+### A4. HTTPS for the moderation page (recommended)
+
+On plain `http://`, the moderation password crosses the staff Wi-Fi unencrypted. The Wi-Fi passphrase protects it from outsiders, but anyone who knows that passphrase could read it. This step gives the moderation page `https://` with the show's **own certificate authority (CA)**, made on the Pi, so it works without internet and without buying anything:
+
+```bash
+sudo /opt/gradwall/deploy/setup-https.sh
+```
+
+(The same command for the Docker edition. Run it after the network script, so it knows the show's address.)
+
+- **The moderation page** is then `https://gradshow.internal/admin/`; the `http://` address sends you there.
+- **Nothing else changes.** The walls, BrightSign players, the Surface Hub's listening station and guests' phones carry on over `http://`. Guests' phones couldn't use it anyway (they'd need to install the CA, and the upload Wi-Fi's firewall refuses HTTPS). Don't install the CA on the screens.
+- **The CA can't be misused for other websites.** It's restricted to the show's address and the staff network (`10.42.0.x`), so even if someone copied its key, devices that trust it would still refuse it for any other site. The key stays in `/etc/gradwall/ca`, readable only by root, and never goes into the Docker container.
+
+**Install the CA once on each device that opens the moderation page.** On the show Wi-Fi, open `http://gradshow.internal/gradshow-ca.crt` (or copy `/etc/gradwall/tls/gradwall-ca.crt` from the Pi on a USB stick). Before trusting it, check its fingerprint matches the one `setup-https.sh` printed (run it again to see it).
+
+| Device | Steps |
+|---|---|
+| **Mac** | Double-click the file. Keychain Access adds it to the **System** keychain. Double-click **GradWall show CA…** there, open **Trust**, set **When using this certificate** to **Always Trust**, close the window and enter your Mac password. |
+| **Windows** | Double-click the file, **Install Certificate…**, **Local Machine**, **Place all certificates in the following store**, **Browse…**, **Trusted Root Certification Authorities**, **Finish**. (The **Details** tab shows the SHA-1 "Thumbprint" to compare.) |
+| **iPhone / iPad** | Open the address in **Safari** and allow the download. Then **Settings › General › VPN & Device Management**, tap **GradWall show CA…**, **Install**. Then **Settings › General › About › Certificate Trust Settings** and turn it on. |
+| **Android** | Download the file. Then **Settings › Security & privacy › More security settings › Encryption & credentials › Install a certificate › CA certificate** (the names vary by phone maker: search Settings for "CA certificate") and pick the file. |
+| **Chromebook** | **Settings › Privacy and security › Security › Manage certificates**, then **Authorities** (or **Custom**) **› Import**, pick the file, and tick **Trust this certificate for identifying websites**. |
+| **Firefox** (any computer) | Usually trusts what the computer trusts. If it still warns: **Settings › Privacy & Security › Certificates › View Certificates › Authorities › Import**, tick **Trust this CA to identify websites**. |
+
+Then open `https://gradshow.internal/admin/`: the browser shows its usual padlock and no warning. Without the CA a device can still click past the warning (**Advanced › Proceed**). The connection is still encrypted, but the device can't tell it's really talking to your Pi, so install the CA on anything used regularly.
+
+- **Renewal:** the server certificate lasts 397 days (the longest Apple devices accept). Run `setup-https.sh` again before it ends, or before next year's show. It keeps the same CA, so nobody reinstalls anything. The CA itself lasts 3 years.
+- **New address:** if you change `--domain`, run `setup-https.sh` again. It makes a new CA (the old one only covers the old name), and devices need the new one.
+- **Turn it off:** `sudo /opt/gradwall/deploy/setup-https.sh --remove`. The moderation page goes back to `http://`. The CA is kept, so you can turn HTTPS on again without reinstalling.
+- **Updating from an older GradWall:** run `install.sh` (or `docker/setup-pi.sh`) from the new copy first; the script tells you if you need to.
+
 ### B. Each screen Pi
 
 In the `gradwall` folder on each screen Pi, run one of these with that screen's name. The password is the staff Wi-Fi passphrase (the one you set on the access point):
@@ -233,7 +265,7 @@ Moments and milestone celebrations (section 5) reach the BrightSign players like
 ### C. Walk test (do this at the venue, with the crowd's path in mind)
 
 1. On each screen Pi, check the signal where it will stand: `nmcli -f IN-USE,SSID,SIGNAL dev wifi`. 60 or more is solid. Below 40, raise the access point or move it closer to that screen (with the Pi's own Wi-Fi: move the server Pi or use an antenna adapter).
-2. On the admin laptop, join the show Wi-Fi and open `http://gradshow.internal/admin/`. Type the `http://` the first time, or the browser may treat it as a search, then bookmark it. The **Screens** button at the top should say "3 screens live". Click it to see each screen, what it's showing right now, and its address.
+2. On the admin laptop, join the show Wi-Fi and open `http://gradshow.internal/admin/`. Type the `http://` the first time, or the browser may treat it as a search. With HTTPS on (A4), it moves to `https://` by itself; bookmark that. The **Screens** button at the top should say "3 screens live". Click it to see each screen, what it's showing right now, and its address.
 3. Unplug one screen's power. Within 20 seconds the Screens button turns red and names it. Plug it back in: it rejoins and reappears by itself.
 4. With a phone, join the upload Wi-Fi from the wall's QR code and send a photo, **a short video and a voice message** from the far corners of the room. All three should land in Pending (the video and voice message after a short "Getting … ready" note in the admin page). If you have a sound screen, approve the voice message and check it plays there at a sensible volume.
 
@@ -403,6 +435,7 @@ Instagram is the hard one. Meta must approve the app for *Instagram Public Conte
 ## 8. Safety and privacy
 
 - The moderation page and every moderation API call require the password. The wall and upload page are public on the local network only.
+- With HTTPS on (section 3, A4), the password and everything on the moderation page are encrypted over the Wi-Fi, using the show's own CA, which only works for the show's address.
 - Uploaded and downloaded files are checked by their content, not their name. Only JPG, PNG, WebP, GIF, MP4, MOV and WebM pictures and videos, and common sound recordings (M4A, MP3, WAV, Ogg, FLAC, AMR) are accepted. Every video and voice message is re-saved by `ffmpeg` without location or other hidden details before anyone sees or hears it.
 - Guests' photos lose their location too: the upload page redraws them before sending.
 - Guest text is always shown as plain text, never as HTML, here and in the afterglow.
@@ -485,6 +518,7 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | Wall stuck on an old version | Reload it (kiosk: `Ctrl`+`R`). It also reloads itself every 6 hours. |
 | A screen shows offline under Screens | Check its power and signal (`nmcli -f IN-USE,SSID,SIGNAL dev wifi` on that Pi). It rejoins by itself once it's back in range. |
 | Sources fail with "Host not found" | The server Pi has lost its internet uplink. Check the Ethernet or tethered phone. The wall keeps running meanwhile. |
+| The moderation page says "Your connection is not private" | That device hasn't installed the show's CA (section 3, A4), or the server certificate ran out: run `sudo /opt/gradwall/deploy/setup-https.sh` again. If you changed the show's address, install the new CA. |
 | `502 Bad Gateway` | The backend stopped. Run `sudo journalctl -u gradwall -n 50` and `sudo systemctl restart gradwall`. |
 
 ## Files
@@ -504,6 +538,7 @@ deploy/gradwall.service    systemd service
 deploy/kiosk.sh            full-screen Chromium launcher (restarts the browser if it closes)
 deploy/setup-ap-network.sh server Pi: both networks through a Wi-Fi access point (recommended)
 deploy/setup-hotspot.sh    server Pi: show Wi-Fi from the Pi itself (small setups, Plan B)
+deploy/setup-https.sh      server Pi: HTTPS for the moderation page, with the show's own CA
 deploy/setup-display.sh    screen Pi: join the show network, open the wall (or listening station) at boot
 deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx site, services, enable-guest.sh
 install.sh                 one-step Pi installer (no Docker)

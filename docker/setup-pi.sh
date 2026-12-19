@@ -70,6 +70,7 @@ fi
 chmod +x "$DEST"/deploy/*.sh "$DEST"/deploy/guest/*.sh "$DEST"/docker/*.sh
 mkdir -p "$DEST/data/media"
 chown -R 10001:10001 "$DEST/data"     # the container's "gradwall" user
+install -d -m 755 /etc/gradwall /etc/gradwall/tls   # HTTPS certificate (deploy/setup-https.sh), shared read-only
 
 if [ ! -f /etc/gradwall.env ]; then
   echo
@@ -110,6 +111,8 @@ Done. GradWall is running in Docker and starts by itself at every boot.
 Next: make the show network (README section 3):
   sudo $DEST/deploy/setup-ap-network.sh --staff-ssid GradShow-Wall --guest-ssid GradShow-Share --guest-password 'share2026'
   (or, without an access point: sudo $DEST/deploy/setup-hotspot.sh --ssid GradShow-Wall --password '...')
+Then HTTPS for the moderation page (optional, recommended):
+  sudo $DEST/deploy/setup-https.sh
 
 Handy:
   sudo docker ps                         is it running (and healthy)?

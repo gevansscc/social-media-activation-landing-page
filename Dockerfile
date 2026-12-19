@@ -1,4 +1,4 @@
-# GradWall in one container: the Python backend + nginx (main site on :80, upload-only site on :8080),
+# GradWall in one container: the Python backend + nginx (main site on :80 and :443, upload-only site on :8080),
 # plus ffmpeg, which turns every video into an MP4 the screens can play.
 # Runs with the host's network (see compose.yaml): the Pi itself does the Wi-Fi, VLANs and firewall.
 FROM debian:trixie-slim
@@ -21,7 +21,7 @@ RUN chmod 755 /usr/local/bin/gradwall-entrypoint && python3 -m compileall -q ser
 ENV GRADWALL_DATA=/opt/gradwall/data \
     PYTHONUNBUFFERED=1
 VOLUME /opt/gradwall/data
-EXPOSE 80 8080
+EXPOSE 80 443 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/api/health', timeout=4)"
