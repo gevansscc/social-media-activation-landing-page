@@ -207,6 +207,14 @@ fieldset:has(legend input:not(:checked)) > :not(legend):not(.hint):not(.status) 
 .howto code { font: 12px var(--mono); background: var(--bg); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
 
 /* afterglow */
+.logo-box { display: flex; gap: 14px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.logo-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.logo-side .hint { margin: 0; }
+.logo-prev { flex: none; width: 150px; height: 84px; border-radius: 8px; background: #0c0c0c; border: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: center; padding: 10px; }
+.logo-prev img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.logo-prev span { font: 12px/1 var(--mono); color: var(--muted); }
+label.btnlike { cursor: pointer; }
 .afterglow-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
 .afterglow-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .btnlike { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);

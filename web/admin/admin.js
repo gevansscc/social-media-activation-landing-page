@@ -499,7 +499,7 @@
     } catch (e) { toast(e.message, null, true); }
   }
 
-  function openDrawer() { loadSettings(); loadAfterglow(); $("drawer").hidden = false; form.querySelector("input").focus(); }
+  function openDrawer() { loadSettings(); loadAfterglow(); loadLogo(); $("drawer").hidden = false; form.querySelector("input").focus(); }
   function closeDrawer() { $("drawer").hidden = true; $("settingsBtn").focus(); }
   $("settingsBtn").onclick = () => $("drawer").hidden ? openDrawer() : closeDrawer();
   $("closeDrawer").onclick = closeDrawer;
@@ -599,6 +599,43 @@
   async function loadAfterglow() {
     try { renderAfterglow(await api("/api/admin/afterglow")); } catch (e) { $("agStatus").textContent = e.message; }
   }
+  // ------------------------------------------------------------ show logo (afterglow header)
+  function renderLogo(logo, msg, isErr) {
+    const img = $("logoImg");
+    img.hidden = !logo; $("logoNone").hidden = !!logo; $("logoRemove").hidden = !logo;
+    if (logo) img.src = "/api/admin/branding/logo.png?v=" + encodeURIComponent(logo.v);
+    else img.removeAttribute("src");
+    const st = $("logoStatus");
+    st.className = "status" + (isErr ? " err" : msg ? " ok" : "");
+    st.textContent = msg || (logo ? `${logo.w} × ${logo.h} px` + (logo.h < 200 ? " · small: it may look soft on big screens" : "") : "");
+  }
+  async function loadLogo() {
+    try { renderLogo((await api("/api/admin/branding")).logo); } catch (e) { renderLogo(null, e.message, true); }
+  }
+  $("logoFile").onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    const say = (msg, isErr) => { $("logoStatus").className = "status" + (isErr ? " err" : ""); $("logoStatus").textContent = msg; };
+    if (!/\.png$/i.test(f.name) && f.type !== "image/png") return say("Choose a PNG file (save the logo as PNG first).", true);
+    if (f.size > 5 * 1048576) return say("That file is too large: keep the logo under 5 MB.", true);
+    say("Uploading…");
+    try {
+      const png = await new Promise((ok, fail) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, ""));
+        r.onerror = () => fail(new Error("Couldn't read that file"));
+        r.readAsDataURL(f);
+      });
+      const { logo } = await api("/api/admin/branding/logo", { png });
+      renderLogo(logo, "Saved. Build the afterglow again to use it.");
+    } catch (err) { say(err.message, true); }
+  };
+  $("logoRemove").onclick = async () => {
+    try { renderLogo((await api("/api/admin/branding/logo/remove", {})).logo, "Removed. Build the afterglow again to update it."); }
+    catch (err) { toast(err.message, null, true); }
+  };
+
   $("agBuild").onclick = async () => {
     try { renderAfterglow(await api("/api/admin/afterglow", {})); } catch (e) { toast(e.message, null, true); loadAfterglow(); }
   };

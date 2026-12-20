@@ -183,8 +183,9 @@ def collect(rows, settings, media_dir, include):
     return items
 
 
-def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=None):
-    """Write the site into out_dir (replacing what's there). Returns a summary dict."""
+def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=None, logo=None):
+    """Write the site into out_dir (replacing what's there). Returns a summary dict.
+    logo: the show's logo (a PNG, already checked by the server), shown at the top; None or missing = no logo."""
     say = progress or (lambda msg: None)
     out_dir = Path(out_dir)
     site = out_dir / "afterglow"
@@ -236,7 +237,12 @@ def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=N
             shutil.copy2(f, site / "assets" / "fonts" / f.name)
     for f in ("afterglow.css", "afterglow.js"):
         shutil.copy2(SITE_DIR / f, site / "assets" / f)
-    (site / "index.html").write_text(render_page(cards, counts, len(people), settings), encoding="utf-8")
+    logo_size = None
+    if logo and Path(logo).is_file():
+        logo_size = image_size(Path(logo))
+        if logo_size:
+            shutil.copyfile(logo, site / "assets" / "logo.png")
+    (site / "index.html").write_text(render_page(cards, counts, len(people), settings, logo_size), encoding="utf-8")
     (site / "README.txt").write_text(README_TXT, encoding="utf-8")
 
     summary = {"posts": len(cards), "counts": counts, "people": len(people), "built_at": datetime.now(timezone.utc)
@@ -301,7 +307,7 @@ def render_card(c):
             f'</div></article>')
 
 
-def render_page(cards, counts, people, settings):
+def render_page(cards, counts, people, settings, logo=None):
     title = settings.get("title") or "Grad Show"
     tag = re.sub(r"[^A-Za-z0-9_]", "", settings.get("hashtag", ""))
     accent = settings.get("accent") if re.match(r"^#[0-9a-fA-F]{6}$", settings.get("accent") or "") else "#ff5a1f"
@@ -343,6 +349,7 @@ def render_page(cards, counts, people, settings):
 </head>
 <body>
 <header class="hero">
+  {f'<img class="logo" src="assets/logo.png" width="{logo[0]}" height="{logo[1]}" alt="{esc(title)}">' if logo else ""}
   <p class="eyebrow"><span>{esc(title)}</span><span>Afterglow</span>{f"<span>{esc(when)}</span>" if when else ""}</p>
   <h1 style="--n: {len(tag) + 1}"><span class="hash">#</span>{esc(tag.upper())}</h1>
   {f'<p class="note">{esc(note)}</p>' if note else ""}
@@ -421,7 +428,8 @@ def main():
     out = Path(a.out) if a.out else data / "afterglow"
     out.mkdir(parents=True, exist_ok=True)
     t = time.time()
-    s = build(rows, settings, data / "media", out, lambda r: app.in_afterglow(r, settings), not a.no_zip, print)
+    s = build(rows, settings, data / "media", out, lambda r: app.in_afterglow(r, settings), not a.no_zip, print,
+              data / "branding" / "logo.png")
     print(f"{s['posts']} posts in {time.time() - t:.0f} s: {out / 'afterglow'}"
           + (f" and {out / s['zip']} ({s['zip_bytes'] / 1048576:.1f} MB)" if s["zip"] else ""))
 

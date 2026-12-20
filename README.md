@@ -493,6 +493,7 @@ It's a plain folder of files with no server code, so you can put it on any web h
 **After the show:**
 
 1. In **Settings › Afterglow**, write the message for the top of the page and choose whether search engines may list it (by default they're asked not to). Click **Save settings**.
+   - **Show logo (optional):** click **Upload PNG…** in the same section. It goes at the top of the page, above the show's name. Use a PNG with a see-through background in white or a light colour (the page is dark), ideally 400 pixels tall or more. Hidden details in the file (author, software, location) are removed when it's uploaded. It's saved right away and included in USB backups; **Remove** takes it off. Build the afterglow again after changing it.
 2. Click **Build the afterglow**. It takes seconds on a Pi 4 or 5, and about a minute per 100 voice messages on a Pi 2 (an estimate). The status line says how many posts went in and the size.
 3. Click **Preview ↗** to check it, then **Download .zip**.
 4. Unzip it and upload the `afterglow` folder to your web host, with `index.html` at the top. For GitHub Pages, put the folder's contents in a repository and turn on Pages in its settings; for Netlify, drag the folder onto app.netlify.com/drop.

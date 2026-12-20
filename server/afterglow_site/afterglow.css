@@ -26,6 +26,8 @@ a { color: inherit; }
 
 /* ---------------------------------------------------------------- hero */
 .hero { padding: clamp(40px, 9vw, 120px) var(--pad) clamp(28px, 5vw, 64px); position: relative; overflow: hidden; }
+.hero .logo { display: block; width: auto; height: clamp(44px, 7vw, 104px); max-width: min(100%, 560px);
+  object-fit: contain; object-position: left center; margin: 0 0 clamp(22px, 3.5vw, 44px); }
 .hero::before { /* the afterglow: a soft accent haze behind the hashtag */
   content: ""; position: absolute; left: -10%; right: -10%; top: 30%; height: 90%; z-index: -1;
   background: radial-gradient(60% 55% at 30% 40%, var(--accent), transparent 70%); opacity: .22; filter: blur(30px); }

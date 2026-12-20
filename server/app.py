@@ -39,6 +39,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -51,6 +52,7 @@ DATA_DIR = Path(os.environ.get("GRADWALL_DATA", ROOT / "data"))
 MEDIA_DIR = DATA_DIR / "media"
 DB_PATH = DATA_DIR / "gradwall.db"
 AFTERGLOW_DIR = DATA_DIR / "afterglow"
+BRAND_DIR = DATA_DIR / "branding"             # the show's logo (logo.png), for the afterglow header
 HOST_DIR = DATA_DIR / "host"                  # requests to, and answers from, deploy/host/gradwall-host.py (root, on the Pi)
 ADMIN_PASSWORD = os.environ.get("GRADWALL_ADMIN_PASSWORD", "")
 USER_AGENT = "GradWall/1.0 (+local grad show social wall)"
@@ -910,6 +912,84 @@ AFTERGLOW = {"state": "idle", "message": "", "summary": None}
 AFTERGLOW_LOCK = threading.Lock()
 
 
+# ---------------------------------------------------------------- show branding: the logo
+LOGO_MAX_BYTES = 5 * 1024 * 1024
+LOGO_MAX_SIDE = 6000
+# Chunks a logo needs. Everything else (text, dates, EXIF, the author's software...) is dropped, and so is
+# animation (the first frame stays).
+PNG_KEEP = {b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"sBIT", b"pHYs"}
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def clean_png(data):
+    """Check it's a whole, sane PNG and drop its metadata. Returns (png bytes, width, height)."""
+    if not data.startswith(PNG_SIG):
+        raise ApiError(400, "That isn't a PNG file. Save the logo as PNG and try again.")
+    out, pos, w, h, seen = [PNG_SIG], len(PNG_SIG), 0, 0, []
+    while True:
+        if pos + 12 > len(data):
+            raise ApiError(400, "That PNG file is incomplete. Save it again and retry.")
+        n = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        end = pos + 12 + n
+        if n > len(data) or end > len(data):
+            raise ApiError(400, "That PNG file is incomplete. Save it again and retry.")
+        body = data[pos + 8:pos + 8 + n]
+        if zlib.crc32(kind + body) != int.from_bytes(data[pos + 8 + n:end], "big"):
+            raise ApiError(400, "That PNG file is damaged. Save it again and retry.")
+        if not seen and kind != b"IHDR":
+            raise ApiError(400, "That PNG file is damaged. Save it again and retry.")
+        if kind == b"IHDR":
+            if n != 13:
+                raise ApiError(400, "That PNG file is damaged. Save it again and retry.")
+            w, h = int.from_bytes(body[0:4], "big"), int.from_bytes(body[4:8], "big")
+        seen.append(kind)
+        if kind in PNG_KEEP:
+            out.append(data[pos:end])
+        pos = end
+        if kind == b"IEND":
+            break
+    if b"IDAT" not in seen:
+        raise ApiError(400, "That PNG file has no picture in it.")
+    if not (0 < w <= LOGO_MAX_SIDE and 0 < h <= LOGO_MAX_SIDE):
+        raise ApiError(400, f"The logo can be at most {LOGO_MAX_SIDE} pixels wide and tall.")
+    return b"".join(out), w, h
+
+
+def logo_info():
+    """The saved logo: {"w", "h", "v", "bytes"} or None. v changes with every upload (for cache busting)."""
+    path = BRAND_DIR / "logo.png"
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+        st = path.stat()
+    except OSError:
+        return None
+    if not head.startswith(PNG_SIG) or head[12:16] != b"IHDR":
+        return None
+    return {"w": int.from_bytes(head[16:20], "big"), "h": int.from_bytes(head[20:24], "big"),
+            "v": str(st.st_mtime_ns), "bytes": st.st_size}
+
+
+def save_logo(b64):
+    if not isinstance(b64, str) or not b64:
+        raise ApiError(400, "No logo was sent")
+    b64 = re.sub(r"^data:image/png;base64,", "", b64.strip())
+    if len(b64) > LOGO_MAX_BYTES * 4 // 3 + 8:
+        raise ApiError(413, f"The logo is too large: keep it under {LOGO_MAX_BYTES // 1048576} MB.")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except ValueError:
+        raise ApiError(400, "The logo didn't arrive whole. Try again.") from None
+    png, _, _ = clean_png(raw)
+    BRAND_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = BRAND_DIR / "logo.png.tmp"
+    tmp.write_bytes(png)
+    os.replace(tmp, BRAND_DIR / "logo.png")
+    log(f"logo saved: {max(1, len(png) // 1024)} KB")
+    return logo_info()
+
+
 def afterglow_status():
     st = dict(AFTERGLOW)
     if st["state"] != "building" and not st["summary"]:
@@ -939,7 +1019,7 @@ def build_afterglow():
         def say(msg):
             AFTERGLOW["message"] = msg
         summary = video_job(afterglow.build, rows, settings, MEDIA_DIR, AFTERGLOW_DIR,
-                            lambda r: in_afterglow(r, settings), True, say)
+                            lambda r: in_afterglow(r, settings), True, say, BRAND_DIR / "logo.png")
         for old in AFTERGLOW_DIR.glob("afterglow-*.zip"):
             if old.name != summary["zip"]:
                 old.unlink(missing_ok=True)
@@ -1226,6 +1306,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(afterglow_status(), 202)
         if key == ("GET", "/api/admin/afterglow/download"):
             return self.send_afterglow_zip()
+        if key == ("GET", "/api/admin/branding"):
+            return self.send_json({"logo": logo_info()})
+        if key == ("POST", "/api/admin/branding/logo"):
+            return self.send_json({"logo": save_logo(self.read_json().get("png"))})
+        if key == ("POST", "/api/admin/branding/logo/remove"):
+            (BRAND_DIR / "logo.png").unlink(missing_ok=True)
+            return self.send_json({"logo": None})
+        if key == ("GET", "/api/admin/branding/logo.png"):
+            if not logo_info():
+                raise ApiError(404, "No logo yet")
+            return self.send_file(BRAND_DIR, "logo.png")
         if key == ("GET", "/api/admin/host"):
             return self.send_json(host_status())
         if key == ("POST", "/api/admin/host/clock"):

@@ -219,12 +219,14 @@ RESTORE_TXT = """GradWall backup
 ===============
 gradwall.db   every post, setting and moderation decision (a copy taken just before the backup)
 media/        the photos, videos, voice messages and waveforms
+branding/     the show logo (if one was uploaded on the admin page)
 
 To bring it back on a server Pi (after installing GradWall on it):
   sudo systemctl stop gradwall            (Docker edition: sudo docker stop gradwall)
   sudo cp gradwall.db /opt/gradwall/data/gradwall.db
   sudo rm -f /opt/gradwall/data/gradwall.db-wal /opt/gradwall/data/gradwall.db-shm
   sudo cp -r media/. /opt/gradwall/data/media/
+  sudo cp -r branding /opt/gradwall/data/      (only if there is a branding folder)
   sudo chown -R gradwall:gradwall /opt/gradwall/data   (Docker edition: sudo chown -R 10001:10001 /opt/gradwall/data)
   sudo systemctl start gradwall           (Docker edition: sudo docker start gradwall)
 """
@@ -283,6 +285,18 @@ def do_backup(data_fd, host_fd):
                 nbytes += snap.st_size
         except FileNotFoundError:
             pass
+
+        # the show logo (small, so always copied); a problem with it never stops the backup
+        try:
+            brand_fd = open_dir("branding", dir_fd=data_fd)
+            try:
+                os.makedirs(os.path.join(dest, "branding"), exist_ok=True)
+                copy_file(brand_fd, "logo.png", os.path.join(dest, "branding"))
+            finally:
+                os.close(brand_fd)
+        except OSError as e:
+            if e.errno == 28:
+                raise
 
         # media: names are content hashes, so a file already there with the same size is the same file
         media_fd = open_dir("media", dir_fd=data_fd)

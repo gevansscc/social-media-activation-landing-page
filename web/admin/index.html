@@ -306,6 +306,20 @@
       <label class="switch"><input type="checkbox" name="afterglow_social"> Include hashtag posts from Instagram, Bluesky and Mastodon</label>
       <p class="hint">They're credited and link to the original post. They're public already, but they belong to the people who made them.</p>
       <label class="switch"><input type="checkbox" name="afterglow_noindex"> Ask search engines not to list it</label>
+      <div class="logo-box">
+        <div class="logo-prev" id="logoPrev"><img id="logoImg" alt="" hidden><span id="logoNone">No logo</span></div>
+        <div class="logo-side">
+          <b>Show logo</b> <span class="hint">at the top of the afterglow, above the show's name</span>
+          <p class="hint">A PNG, ideally with a see-through background and in white or a light colour: the afterglow is
+            dark. Wide logos work best; it's shown about 100 pixels tall, so 400 pixels tall or more stays sharp on every screen.</p>
+          <div class="afterglow-acts">
+            <label class="btnlike" for="logoFile">Upload PNG…</label>
+            <input type="file" id="logoFile" accept="image/png,.png" hidden>
+            <button type="button" class="no" id="logoRemove" hidden>Remove</button>
+          </div>
+          <p class="status" id="logoStatus"></p>
+        </div>
+      </div>
       <label>Message at the top <textarea name="afterglow_note" rows="3" maxlength="600"></textarea></label>
       <label>Afterglow web address <span class="hint">where you'll publish it, for the QR codes</span>
         <input name="afterglow_url" type="url" placeholder="https://yourschool.edu/gradshow2026/"></label>

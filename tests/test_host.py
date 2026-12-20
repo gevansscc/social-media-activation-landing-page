@@ -69,6 +69,8 @@ class Host(unittest.TestCase):
         (app.MEDIA_DIR / "cccc.part.mp4").write_bytes(b"half")      # still converting: skipped
         secret = Path(DATA, "secret.txt"); secret.write_text("not for the stick")
         os.symlink(secret, app.MEDIA_DIR / "dddd.jpg")              # never followed
+        app.BRAND_DIR.mkdir(exist_ok=True)
+        (app.BRAND_DIR / "logo.png").write_bytes(b"\x89PNG logo")
         rid = app.request_backup()
         run_helper("run")
         res = app.host_read("backup.json")
@@ -77,6 +79,8 @@ class Host(unittest.TestCase):
         dest = next(Path(self.stick, "GradWall-backup").iterdir())
         self.assertEqual(sorted(os.listdir(dest / "media")), ["aaaa.jpg", "bbbb.m4a"])
         self.assertTrue((dest / "README.txt").exists())
+        self.assertEqual((dest / "branding" / "logo.png").read_bytes(), b"\x89PNG logo")
+        (app.BRAND_DIR / "logo.png").unlink()
         db = sqlite3.connect(dest / "gradwall.db")
         self.assertEqual(db.execute("SELECT text FROM posts WHERE id='submit:bk'").fetchone()[0], "backed up")
         db.close()
@@ -235,6 +239,95 @@ class AdminApi(unittest.TestCase):
             h = json.loads(r.read())
         self.assertAlmostEqual(h["server_time_ms"] / 1000, time.time(), delta=5)
         self.assertIn("helper", h)
+
+
+def png(w=40, h=20, extra=b""):
+    """A tiny real PNG (grey, w x h), with optional extra chunks (e.g. text metadata) before the picture."""
+    import struct, zlib
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    raw = b"".join(b"\x00" + b"\x80" * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) + extra
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def text_chunk(key, val):
+    import struct, zlib
+    body = key + b"\x00" + val
+    return struct.pack(">I", len(body)) + b"tEXt" + body + struct.pack(">I", zlib.crc32(b"tEXt" + body))
+
+
+class Logo(unittest.TestCase):
+    def test_clean_png_keeps_the_picture_and_drops_metadata(self):
+        out, w, h = app.clean_png(png(extra=text_chunk(b"Author", b"Somebody Private")))
+        self.assertEqual((w, h), (40, 20))
+        self.assertNotIn(b"Somebody Private", out)
+        self.assertEqual(out, png())                                  # exactly the picture, nothing else
+
+    def test_bad_files_are_refused(self):
+        good = png()
+        bad = {"not a png": b"GIF89a" + good[6:], "cut short": good[:-20], "no picture": good[:33] + good[-12:]}
+        damaged = bytearray(good); damaged[40] ^= 0xFF
+        bad["damaged"] = bytes(damaged)
+        bad["huge"] = png(7000, 1)
+        for why, data in bad.items():
+            with self.subTest(why), self.assertRaises(app.ApiError) as e:
+                app.clean_png(data)
+            if why == "huge":
+                self.assertIn("at most 6000 pixels", str(e.exception))
+
+
+class LogoApi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        (app.BRAND_DIR / "logo.png").unlink(missing_ok=True)
+
+    def call(self, path, body=None, ctype="application/json"):
+        data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_upload_show_remove_and_afterglow(self):
+        import base64
+        code, _ = self.call("/api/admin/branding/logo", png(), ctype="image/png")
+        self.assertEqual(code, 403)                                   # only JSON from the admin page
+        code, out = self.call("/api/admin/branding/logo", {"png": base64.b64encode(b"not a png").decode()})
+        self.assertEqual(code, 400)
+        img = png(300, 120, text_chunk(b"GPS", b"somewhere"))
+        code, out = self.call("/api/admin/branding/logo", {"png": "data:image/png;base64," + base64.b64encode(img).decode()})
+        self.assertEqual(code, 200, out)
+        logo = json.loads(out)["logo"]
+        self.assertEqual((logo["w"], logo["h"]), (300, 120))
+        code, body = self.call("/api/admin/branding/logo.png")
+        self.assertEqual((code, body), (200, png(300, 120)))
+
+        # the afterglow puts it in the header
+        out_dir = Path(tempfile.mkdtemp())
+        s = app.get_settings()
+        afterglow = sys.modules["afterglow"]
+        afterglow.build([], s, app.MEDIA_DIR, out_dir, lambda r: True, False, None, app.BRAND_DIR / "logo.png")
+        page = (out_dir / "afterglow" / "index.html").read_text()
+        self.assertIn('<img class="logo" src="assets/logo.png" width="300" height="120"', page)
+        self.assertEqual((out_dir / "afterglow" / "assets" / "logo.png").read_bytes(), png(300, 120))
+
+        code, out = self.call("/api/admin/branding/logo/remove", {})
+        self.assertEqual((code, json.loads(out)["logo"]), (200, None))
+        self.assertEqual(self.call("/api/admin/branding/logo.png")[0], 404)
+        afterglow.build([], s, app.MEDIA_DIR, out_dir, lambda r: True, False, None, app.BRAND_DIR / "logo.png")
+        self.assertNotIn('class="logo"', (out_dir / "afterglow" / "index.html").read_text())
+        self.assertFalse((out_dir / "afterglow" / "assets" / "logo.png").exists())
 
 
 class BoothWhy(unittest.TestCase):
