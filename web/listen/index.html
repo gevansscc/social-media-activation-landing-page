@@ -270,7 +270,12 @@
         : "Voice booth: this browser can't record sound.";
       note.hidden = false;
     } else if (!cfg.booth) {
-      note.textContent = "Voice booth: turned off in Settings, or this screen isn't on the staff Wi-Fi.";
+      note.textContent = {
+        off: "Voice booth: switched off. Admin › Settings › Upload › Voice booth at the listening station.",
+        audio_off: "Voice booth: voice messages are off. Admin › Settings › Upload › Allow voice messages.",
+        no_ffmpeg: "Voice booth: ffmpeg isn't installed on the server, and it's needed to save recordings (Mac: brew install ffmpeg; Linux: sudo apt install ffmpeg). Then restart GradWall.",
+        network: "Voice booth: only for screens on the staff Wi-Fi. Testing? Open this page as http://localhost:8787/ on the server, or through an SSH tunnel (docs/SHARED-SERVER.md)."
+      }[cfg.booth_why] || "Voice booth: turned off in Settings, or this screen isn't on the staff Wi-Fi.";
       note.hidden = false;
     }
     boothOn = !!(can && cfg.booth);

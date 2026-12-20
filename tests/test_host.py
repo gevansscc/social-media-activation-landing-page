@@ -237,5 +237,25 @@ class AdminApi(unittest.TestCase):
         self.assertIn("helper", h)
 
 
+class BoothWhy(unittest.TestCase):
+    def test_says_why_the_booth_is_closed(self):
+        s = json.loads(json.dumps(app.DEFAULT_SETTINGS))
+        saved = app.FFMPEG, app.FFPROBE
+        try:
+            app.FFMPEG = app.FFPROBE = "/usr/bin/true"
+            self.assertIsNone(app.booth_why(s, "127.0.0.1"))
+            self.assertIsNone(app.booth_why(s, "10.42.0.55"))
+            self.assertEqual(app.booth_why(s, "10.43.0.20"), "network")       # a guest's phone
+            self.assertEqual(app.booth_why(s, "192.168.1.20"), "network")     # home network, by IP
+            app.FFMPEG = None
+            self.assertEqual(app.booth_why(s, "127.0.0.1"), "no_ffmpeg")
+            s["sources"]["submit"]["audio"] = False
+            self.assertEqual(app.booth_why(s, "127.0.0.1"), "audio_off")
+            s["booth_on"] = False
+            self.assertEqual(app.booth_why(s, "127.0.0.1"), "off")
+        finally:
+            app.FFMPEG, app.FFPROBE = saved
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -138,6 +138,14 @@ On any device on your home network:
 
 (Use the machine's address.) This test address is plain http, even if you turn on HTTPS: it's only for trying things at home. At the show everyone uses `http://gradshow.internal/` on the staff Wi-Fi.
 
+**The voice booth at home:** browsers only allow the microphone on https pages or on `localhost`, and GradWall only opens the booth to the staff network or to the machine itself. So reach it through an SSH tunnel from your laptop:
+
+```bash
+ssh -L 8787:127.0.0.1:8090 yourname@192.168.1.40
+```
+
+Leave that window open, and open `http://localhost:8787/listen/?booth=1` on the laptop. If the booth stays closed, the yellow bar at the top says why.
+
 **HTTPS (optional):** `sudo /opt/gradwall/deploy/setup-https.sh`, as in README section 3, A4.
 
 ---

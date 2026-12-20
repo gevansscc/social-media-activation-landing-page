@@ -863,6 +863,19 @@ STAFF_NET = ipaddress.ip_network("10.42.0.0/24")
 BOOTH_LIMIT = 30          # booth messages per 10 minutes (phones: 6). One screen, a queue of guests.
 
 
+def booth_why(s, ip):
+    """Why the voice booth is closed for this screen (None = open), so the booth page can say exactly."""
+    if not s.get("booth_on", True):
+        return "off"
+    if not s["sources"]["submit"].get("audio", True):
+        return "audio_off"
+    if not video_tools():
+        return "no_ffmpeg"
+    if not on_staff_network(ip):
+        return "network"
+    return None
+
+
 def on_staff_network(ip):
     try:
         a = ipaddress.ip_address(ip)
@@ -1419,9 +1432,10 @@ class Handler(BaseHTTPRequestHandler):
     def api_listen(self):
         """Approved voice messages, for the headphone listening station. Hidden along with the wall."""
         s = get_settings()
+        why = booth_why(s, self.client_ip())
         cfg = {"title": s["title"], "hashtag": clean_tag(s["hashtag"]), "accent": s["accent"], "paused": s["paused"],
                "pause_message": s["pause_message"],
-               "booth": booth_open(s) and on_staff_network(self.client_ip()), "max_audio_seconds": max_audio_seconds(s),
+               "booth": why is None, "booth_why": why, "max_audio_seconds": max_audio_seconds(s),
                "afterglow_ask": bool(s.get("afterglow_ask", True))}
         posts = []
         if not s["paused"]:
