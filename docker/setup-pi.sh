@@ -22,6 +22,20 @@ esac
 case "${ID:-}" in ubuntu) DIST=ubuntu;; *) DIST=debian;; esac   # Raspberry Pi OS 64-bit reports debian
 CODENAME="${VERSION_CODENAME:?cannot tell which OS release this is}"
 
+# This script gives the machine to GradWall (it changes Docker's settings and turns off a host nginx).
+# On a machine that also runs other things, use docker/setup-shared.sh instead.
+if [ -f /etc/gradwall/shared.conf ]; then
+  echo "This machine is set up to share with other services. Use:  sudo ./docker/setup-shared.sh"; exit 1
+fi
+if command -v docker >/dev/null 2>&1; then
+  OTHERS="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -vx gradwall | paste -sd, - || true)"
+  if [ -n "$OTHERS" ]; then
+    echo "Docker here already runs other containers ($OTHERS). This script would change Docker's network"
+    echo "settings and cut them off. Use the shared-machine setup instead:  sudo ./docker/setup-shared.sh --help"
+    exit 1
+  fi
+fi
+
 echo "==> Base packages"
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl nftables python3 >/dev/null

@@ -667,6 +667,12 @@
     }
     $("backupNow").disabled = !h.helper || backupWaiting;
     $("offBtn").disabled = !h.helper;
+    const shared = h.helper && !h.can_shutdown;          // a machine that also runs other things
+    $("offShared").hidden = !shared;
+    $("offAsk").hidden = shared || !$("offConfirm").hidden;
+    $("stickHint").textContent = h.backup_label
+      ? `Plug a USB stick named ${h.backup_label} (exFAT, 32 GB or more) into the server. This server backs up to no other drive.`
+      : "Plug a USB stick (exFAT, 32 GB or more; name it GRADWALL if you like) into the server Pi.";
   }
   function renderClocks() {
     if (!host) return;

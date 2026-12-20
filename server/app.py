@@ -1224,6 +1224,9 @@ class Handler(BaseHTTPRequestHandler):
         if key == ("POST", "/api/admin/host/shutdown"):
             if self.read_json().get("confirm") != "shut down":
                 raise ApiError(400, "Shutting down needs confirming")
+            if (host_read("helper.json") or {}).get("shutdown") is False:
+                raise ApiError(409, "This server also runs other things, so it isn't shut down from the admin page. "
+                                    "Stop GradWall on it with:  cd /opt/gradwall && sudo docker compose stop")
             if not helper_ready():
                 raise ApiError(409, "The Pi can't be shut down from here because its host helper isn't running. "
                                     "Shut it down from a terminal instead:  sudo shutdown -h now")
@@ -1752,7 +1755,9 @@ def helper_ready():
 
 
 def host_status():
-    return {"helper": helper_ready(), "backup": host_read("backup.json"), "clock": host_read("clock.json"),
+    info = host_read("helper.json") or {}
+    return {"helper": helper_ready(), "can_shutdown": info.get("shutdown", True) is not False,
+            "backup_label": str(info.get("backup_label") or ""), "backup": host_read("backup.json"), "clock": host_read("clock.json"),
             "shutdown": host_read("shutdown.json"),
             "server_time_ms": int(time.time() * 1000), "backup_every": BACKUP_EVERY,
             "clock_tolerance_ms": CLOCK_TOLERANCE_MS}

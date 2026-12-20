@@ -34,6 +34,9 @@ DATA = os.environ.get("GRADWALL_DATA", "/opt/gradwall/data")
 LOCK = os.environ.get("GRADWALL_HOST_LOCK", "/run/gradwall-host.lock")
 MOUNT_AT = os.environ.get("GRADWALL_BACKUP_MOUNT", "/run/gradwall-backup")
 DRY_RUN = os.environ.get("GRADWALL_HOST_DRY_RUN") == "1"   # tests: don't touch the clock or the power
+# On a machine that also runs other things (docker/setup-shared.sh sets these in a systemd drop-in):
+ALLOW_SHUTDOWN = os.environ.get("GRADWALL_ALLOW_SHUTDOWN", "1") == "1"    # 0: the admin page can't power it off
+BACKUP_LABEL = os.environ.get("GRADWALL_BACKUP_LABEL", "").strip()        # set: only a drive with this label
 VERSION = 1
 FS_OK = {"vfat", "exfat", "ext4", "ext3", "ext2", "btrfs", "f2fs", "xfs"}
 SPARE = 64 * 1024 * 1024        # leave this much free on the stick
@@ -181,6 +184,14 @@ def find_stick():
             continue                                   # the Pi runs from this drive
         for p in parts:
             (usable if p.get("fstype") in FS_OK else unusable).append(p)
+    if BACKUP_LABEL:
+        others = usable
+        usable = [p for p in usable if (p.get("label") or "").upper() == BACKUP_LABEL.upper()]
+        if not usable:
+            if others:
+                return None, (f"This machine only backs up to a USB stick named {BACKUP_LABEL}. "
+                              f"Rename the stick to {BACKUP_LABEL} on a laptop (it keeps its files).")
+            return None, f"No USB stick named {BACKUP_LABEL} plugged in."
     if not usable:
         if unusable:
             fs = unusable[0].get("fstype") or "no filesystem"
@@ -335,8 +346,12 @@ def main():
                 os.close(fd)
 
 
+def helper_info():
+    return {"version": VERSION, "seen": now_iso(), "shutdown": ALLOW_SHUTDOWN, "backup_label": BACKUP_LABEL}
+
+
 def work(cmd, data_fd, host_fd, req_fd):
-    write_json(host_fd, "helper.json", {"version": VERSION, "seen": now_iso()})
+    write_json(host_fd, "helper.json", helper_info())
     if cmd == "status":
         return 0
     if cmd == "backup":
@@ -355,13 +370,17 @@ def work(cmd, data_fd, host_fd, req_fd):
             res["id"] = (reqs.get("shutdown") or reqs.get("backup"))["id"]
             write_json(host_fd, "backup.json", res)
             log("backup: " + res["message"])
-        if "shutdown" in reqs:
+        if "shutdown" in reqs and not ALLOW_SHUTDOWN:
+            write_json(host_fd, "shutdown.json", {"id": reqs["shutdown"]["id"], "at": now_iso(), "ok": False,
+                                                  "message": "This machine also runs other things, so it isn't shut down from here."})
+            log("ignored a shut-down request: not allowed on this machine")
+        elif "shutdown" in reqs:
             write_json(host_fd, "shutdown.json", {"id": reqs["shutdown"]["id"], "at": now_iso(), "ok": True})
             log("shutting down, as asked from the admin page")
             if not DRY_RUN:
                 subprocess.run(["systemctl", "--no-block", "poweroff"])
             break
-        write_json(host_fd, "helper.json", {"version": VERSION, "seen": now_iso()})
+        write_json(host_fd, "helper.json", helper_info())
     return 0
 
 

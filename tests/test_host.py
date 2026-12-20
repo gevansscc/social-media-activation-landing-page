@@ -112,6 +112,39 @@ class Host(unittest.TestCase):
         self.assertEqual(app.host_read("shutdown.json")["id"], rid)
 
 
+class SharedMachine(unittest.TestCase):
+    """docker/setup-shared.sh: a machine that also runs other things."""
+    def setUp(self):
+        helper.ALLOW_SHUTDOWN, helper.BACKUP_LABEL = False, "GRADWALL"
+
+    def tearDown(self):
+        helper.ALLOW_SHUTDOWN, helper.BACKUP_LABEL = True, ""
+
+    def test_no_shutdown_but_still_backs_up(self):
+        stick = tempfile.mkdtemp()
+        real = helper.find_stick
+        helper.find_stick = lambda: ({"name": "/dev/sdz1", "fstype": "exfat", "label": "GRADWALL", "mountpoint": stick}, None)
+        try:
+            rid = app.request_backup("shutdown")
+            run_helper("run")
+        finally:
+            helper.find_stick = real
+        self.assertEqual(app.host_read("backup.json")["id"], rid)
+        res = app.host_read("shutdown.json")
+        self.assertEqual((res["id"], res["ok"]), (rid, False))
+        st = app.host_status()
+        self.assertEqual((st["can_shutdown"], st["backup_label"]), (False, "GRADWALL"))
+
+    def test_only_the_labelled_stick(self):
+        media = {"name": "/dev/sdb", "tran": "usb", "type": "disk",
+                 "children": [{"name": "/dev/sdb1", "fstype": "ext4", "label": "MEDIA", "mountpoint": "/mnt/media"}]}
+        named = {"name": "/dev/sdc", "tran": "usb", "type": "disk", "children": [{"name": "/dev/sdc1", "fstype": "exfat", "label": "GradWall"}]}
+        part, problem = FindStick.lsblk(self, [media])
+        self.assertIsNone(part)
+        self.assertIn("named GRADWALL", problem)            # the media drive is never used
+        self.assertEqual(FindStick.lsblk(self, [media, named])[0]["name"], "/dev/sdc1")
+
+
 class FindStick(unittest.TestCase):
     def lsblk(self, devices):
         real = helper.subprocess.run

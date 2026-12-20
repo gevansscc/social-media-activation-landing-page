@@ -1,0 +1,15 @@
+# Lets the show's staff network reach the internet through a shared machine (docker/setup-shared.sh).
+# Started with Docker, which manages the firewall there; see docker/shared-forward.sh.
+[Unit]
+Description=GradWall: forward the show's staff network past Docker's firewall
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/gradwall/docker/shared-forward.sh add
+ExecStop=/opt/gradwall/docker/shared-forward.sh del
+
+[Install]
+WantedBy=docker.service

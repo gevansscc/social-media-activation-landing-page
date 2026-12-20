@@ -16,7 +16,8 @@ COPY deploy/nginx-gradwall.conf deploy/
 COPY deploy/guest/nginx-gradwall-guest.conf deploy/guest/
 COPY docker/nginx.conf /etc/nginx/nginx.conf
 COPY docker/entrypoint.sh /usr/local/bin/gradwall-entrypoint
-RUN chmod 755 /usr/local/bin/gradwall-entrypoint && python3 -m compileall -q server
+COPY docker/nginx-sites.sh /usr/local/bin/gradwall-nginx-sites
+RUN chmod 755 /usr/local/bin/gradwall-entrypoint /usr/local/bin/gradwall-nginx-sites && python3 -m compileall -q server
 
 ENV GRADWALL_DATA=/opt/gradwall/data \
     PYTHONUNBUFFERED=1
@@ -24,6 +25,6 @@ VOLUME /opt/gradwall/data
 EXPOSE 80 443 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1/api/health', timeout=4)"
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8786/api/health', timeout=4)"
 
 ENTRYPOINT ["/usr/local/bin/gradwall-entrypoint"]

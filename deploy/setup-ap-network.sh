@@ -63,7 +63,7 @@ fi
 
 # ------------------------------------------------------------------ checks
 [[ "$STAFF_VLAN" =~ ^[0-9]+$ && "$GUEST_VLAN" =~ ^[0-9]+$ ]] || { echo "VLAN ids are numbers (0 = untagged / none)."; exit 1; }
-[ "$STAFF_VLAN" -le 4094 ] && [ "$GUEST_VLAN" -le 4094 ] || { echo "VLAN ids go up to 4094."; exit 1; }
+{ [ "$STAFF_VLAN" -le 4094 ] && [ "$GUEST_VLAN" -le 4094 ]; } || { echo "VLAN ids go up to 4094."; exit 1; }
 [ "$GUEST_VLAN" = 0 ] || [ "$GUEST_VLAN" != "$STAFF_VLAN" ] || { echo "Staff and upload networks need different VLANs."; exit 1; }
 [ "$GUEST_VLAN" != 1 ] || echo "!! VLAN 1 is often the access point's default/untagged VLAN. 20 is a safer choice."
 [[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || {
@@ -76,9 +76,11 @@ nmcli dev show "$TRUNK" >/dev/null 2>&1 || { echo "No port $TRUNK. Available:"; 
 [ -z "$UP_SSID" ] || [ "$UP_IFACE" != "$TRUNK" ] || { echo "The uplink can't be the access-point port."; exit 1; }
 [ "$GUEST_VLAN" = 0 ] || [ -d "$DEST/deploy/guest" ] || { echo "Run install.sh or docker/setup-pi.sh first."; exit 1; }
 
-STAFF_IF="$TRUNK"; [ "$STAFF_VLAN" != 0 ] && STAFF_IF="$TRUNK.$STAFF_VLAN"
-GUEST_IF="$TRUNK.$GUEST_VLAN"
-[ ${#STAFF_IF} -le 15 ] && [ ${#GUEST_IF} -le 15 ] || { echo "Interface names get too long; use a shorter --trunk name."; exit 1; }
+# A VLAN's interface is "<port>.<vlan>" (eth0.20), or "gwvlan<vlan>" when that would pass Linux's
+# 15-character limit (USB adapters are called enx + 12 characters).
+vlan_if() { local n="$TRUNK.$1"; [ ${#n} -le 15 ] || n="gwvlan$1"; echo "$n"; }
+STAFF_IF="$TRUNK"; [ "$STAFF_VLAN" != 0 ] && STAFF_IF="$(vlan_if "$STAFF_VLAN")"
+GUEST_IF="$(vlan_if "$GUEST_VLAN")"
 
 # ------------------------------------------------------------------ clean slate
 echo "==> Replacing any earlier GradWall network setup (including the Pi's own hotspot)"

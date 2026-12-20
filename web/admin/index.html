@@ -137,7 +137,7 @@
   <section>
     <h3>Backup to a USB stick</h3>
     <p id="backupState" class="status"></p>
-    <p class="hint">Plug a USB stick (exFAT, 32 GB or more; label it GRADWALL if you like) into the server Pi. Every 10 minutes
+    <p class="hint"><span id="stickHint">Plug a USB stick (exFAT, 32 GB or more; name it GRADWALL if you like) into the server Pi.</span> Every 10 minutes
       the Pi copies the database and every photo, video and voice message onto it, into a <code>GradWall-backup</code> folder.
       The stick can be pulled out between backups. Restoring: the <code>README.txt</code> on the stick says how.</p>
     <div class="pi-acts"><button type="button" class="ghost" id="backupNow">Back up now</button></div>
@@ -147,6 +147,9 @@
     <h3>Shut down</h3>
     <p class="hint">At the end of the night: the Pi backs up to the stick one last time, then turns off. Pulling the plug
       without this can damage the SD card. The walls, uploads and this page stop for everyone.</p>
+    <p class="hint" id="offShared" hidden>This server also runs other things, so it can't be shut down from here. At close-down,
+      click <b>Back up now</b>, wait for it to finish, then take the stick out. To stop GradWall on the server:
+      <code>cd /opt/gradwall &amp;&amp; sudo docker compose stop</code></p>
     <div class="pi-acts" id="offAsk"><button type="button" class="no" id="offBtn">Shut down the Pi…</button></div>
     <div class="pi-acts confirm" id="offConfirm" hidden><span>Turn off the wall, uploads and moderation now?</span>
       <button type="button" class="danger" id="offYes">Shut down</button>

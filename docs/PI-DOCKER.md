@@ -2,6 +2,8 @@
 
 This guide sets up the **server Pi** with the smallest possible Linux and runs all of GradWall in **one Docker container**. It replaces `install.sh` (README section 3, step A); everything else in the README stays the same.
 
+**Is the server also used for other things** (Jellyfin, WordPress, other containers)? Use [SHARED-SERVER.md](SHARED-SERVER.md) instead: this guide's setup changes Docker's network settings for the whole machine.
+
 The screen Pis don't change. They still use Raspberry Pi OS with Desktop and `deploy/setup-display.sh`, because they need a browser.
 
 ## What runs where

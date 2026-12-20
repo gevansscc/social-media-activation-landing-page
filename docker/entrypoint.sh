@@ -4,13 +4,11 @@
 set -euo pipefail
 
 DOMAIN="${GRADWALL_DOMAIN:-gradshow.internal}"
-[[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || { echo "GRADWALL_DOMAIN must be a plain lowercase name, e.g. gradshow.internal"; exit 1; }
 [ -n "${GRADWALL_ADMIN_PASSWORD:-}" ] || { echo "GRADWALL_ADMIN_PASSWORD is not set. Put it in /etc/gradwall.env on the Pi."; exit 1; }
 
 # nginx sites: the main site, and the upload-only site for the sealed upload Wi-Fi
-mkdir -p /run/gradwall-nginx /var/lib/nginx
-cp /opt/gradwall/deploy/nginx-gradwall.conf /run/gradwall-nginx/gradwall.conf
-sed "s/__DOMAIN__/$DOMAIN/g" /opt/gradwall/deploy/guest/nginx-gradwall-guest.conf > /run/gradwall-nginx/gradwall-guest.conf
+mkdir -p /var/lib/nginx
+gradwall-nginx-sites
 nginx -t -q
 
 # Photos and the database live on the Pi (bind mount); make sure the app can write them

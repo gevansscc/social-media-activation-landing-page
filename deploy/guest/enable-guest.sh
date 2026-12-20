@@ -28,6 +28,9 @@ SRC="$DEST/deploy/guest"
 DOCKER=0
 if [ -f "$DEST/compose.yaml" ] && command -v docker >/dev/null && docker inspect gradwall >/dev/null 2>&1; then DOCKER=1; fi
 
+# The backend itself, not nginx: on a shared machine nginx only answers on the show network.
+backend_port() { sed -n 's/^GRADWALL_PORT=\([0-9]*\)$/\1/p' /etc/gradwall.env 2>/dev/null | tail -1 | grep . || echo 8787; }
+
 command -v nft >/dev/null || apt-get install -y -qq nftables
 mkdir -p /etc/gradwall
 sed "s/__IFACE__/$IFACE/g" "$SRC/guest-firewall.nft" > /etc/gradwall/guest-firewall.nft
@@ -49,7 +52,7 @@ if [ "$DOCKER" = 1 ]; then
   sed -i '/^GRADWALL_DOMAIN=/d' /etc/gradwall.env
   echo "GRADWALL_DOMAIN=$DOMAIN" >> /etc/gradwall.env
   (cd "$DEST" && docker compose up -d >/dev/null 2>&1) || echo "    Couldn't restart the gradwall container: run  cd $DEST && sudo docker compose up -d"
-  for _ in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1/api/health && break; sleep 1; done
+  for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$(backend_port)/api/health" && break; sleep 1; done
 else
   nginx -t && systemctl reload nginx
 fi
@@ -61,7 +64,7 @@ if [ -n "$G_SSID" ] && [ -f /etc/gradwall.env ]; then
   . /etc/gradwall.env
   BODY="$(python3 -c 'import json,sys; print(json.dumps({"guest_wifi_ssid": sys.argv[1], "guest_wifi_password": sys.argv[2]}))' "$G_SSID" "$G_PASS")"
   if curl -fs -o /dev/null -u "setup:${GRADWALL_ADMIN_PASSWORD:-}" -H "Content-Type: application/json" -d "$BODY" \
-      http://127.0.0.1/api/admin/settings; then
+      "http://127.0.0.1:$(backend_port)/api/admin/settings"; then
     echo "    Wall QR code now joins \"$G_SSID\" (turn it on/off in Settings)."
   else
     echo "    Couldn't update Settings automatically: enter the upload Wi-Fi name and password in Settings."

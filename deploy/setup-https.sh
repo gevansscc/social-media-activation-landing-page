@@ -59,6 +59,7 @@ reload_nginx() {
       echo "!! $DEST/compose.yaml is from an older GradWall. Run docker/setup-pi.sh from the new copy first."; exit 1; }
     (cd "$DEST" && docker compose up -d >/dev/null)   # picks up the certificate folder if it's new
     sleep 2
+    docker exec gradwall gradwall-nginx-sites 2>/dev/null || true   # rewrites the HTTPS snippet for this machine
     docker exec gradwall nginx -t -q && docker exec gradwall nginx -s reload
   else
     grep -q "gradwall/tls" /etc/nginx/sites-available/gradwall 2>/dev/null || {

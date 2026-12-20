@@ -41,6 +41,7 @@ python3 server/app.py --static
 
 Open <http://localhost:8787/display/> and <http://localhost:8787/admin/>.
 `--seed-demo` adds 8 sample posts (6 approved, 2 pending). To start clean later, delete the `data/` folder.
+Needs Python 3.8 or newer (`python3 --version`); nothing else to install.
 
 ## 2. The show network
 
@@ -121,6 +122,8 @@ sudo ./install.sh
 This installs nginx, copies the app to `/opt/gradwall`, asks you for the **moderator password**, and starts the `gradwall` service.
 
 **Prefer a thin install with Docker?** Flash *Raspberry Pi OS Lite (64-bit)* and follow **[docs/PI-DOCKER.md](docs/PI-DOCKER.md)** instead of `install.sh`. The whole app then runs in one locked-down container, and the rest of this guide stays the same.
+
+**Using a machine that also runs other things** (a Mac mini or home server with Jellyfin, WordPress, other containers)? Follow **[docs/SHARED-SERVER.md](docs/SHARED-SERVER.md)**: GradWall runs in Docker beside them, on a USB Ethernet adapter of its own, and leaves your home network, Docker settings and other services alone.
 
 ### A2. The access point
 
@@ -551,6 +554,8 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | **Server Pi** says "No backup stick" | Plug a USB stick into the server Pi (not a screen Pi). If it's in: it may be NTFS, which the Pi can't use; format it as exFAT. |
 | The **Server Pi** buttons say the host helper isn't running | `sudo systemctl enable --now gradwall-host.path`, then check `sudo journalctl -u gradwall-host -n 20`. A backup from the terminal: `sudo python3 /opt/gradwall/deploy/host/gradwall-host.py backup`. |
 | `502 Bad Gateway` | The backend stopped. Run `sudo journalctl -u gradwall -n 50` and `sudo systemctl restart gradwall`. |
+| On a laptop: `AttributeError: 'str' object has no attribute 'removeprefix'` | That was a bug with Python 3.8; get the latest GradWall. Python 3.7 or older isn't supported (`python3 --version`). |
+| Shared machine (Mac mini): the `gradwall` container keeps restarting | See [docs/SHARED-SERVER.md](docs/SHARED-SERVER.md), Troubleshooting: usually another service has port 80, 443 or 8080 (`setup-shared.sh --check`). |
 
 ## Files
 
@@ -576,9 +581,11 @@ deploy/host/               runs as root on the server Pi: set the clock, USB bac
 deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx site, services, enable-guest.sh
 install.sh                 one-step Pi installer (no Docker)
 Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
-docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh
+docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh,
+                           setup-shared.sh (a machine that runs other things too, see docs/SHARED-SERVER.md)
 docs/show-day-checklist.html  printable show-day checklist (4 pages)
 docs/NETWORK-TRAFFIC.md    how much traffic the show makes, and how to keep it flowing
+docs/SHARED-SERVER.md      running the server on a shared Ubuntu machine (e.g. a Mac mini)
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
 tests/test_host.py         tests: clock, backups and shut down, without root (python3 tests/test_host.py)
 ```
