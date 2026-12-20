@@ -157,20 +157,43 @@
     show(i);
   }
 
-  function close() {
-    clearStage(); auto = false;
-    if (lb.open) lb.close();
-    if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+  // Full screen: the page goes full screen, then the slideshow is put back on top. Browsers draw what went
+  // full screen last on top, so without this the page covered the slideshow (Safari, Firefox).
+  function fullscreenEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fullscreenOn() {
+    var root = document.documentElement, go = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!go) return;                                   // iPhone: no full screen for pages; the slideshow still fills the window
+    function raise() {
+      document.removeEventListener("fullscreenchange", raise);
+      document.removeEventListener("webkitfullscreenchange", raise);
+      if (fullscreenEl() && lb.open) { lb.close(); lb.showModal(); }
+    }
+    document.addEventListener("fullscreenchange", raise);
+    document.addEventListener("webkitfullscreenchange", raise);
+    try { var r = go.call(root); if (r && r.catch) r.catch(raise); } catch (e) { raise(); }
+  }
+  function fullscreenOff() {
+    if (!fullscreenEl()) return;
+    var off = document.exitFullscreen || document.webkitExitFullscreen;
+    try { var r = off.call(document); if (r && r.catch) r.catch(function () {}); } catch (e) {}
   }
 
-  lb.addEventListener("close", function () { clearStage(); auto = false; });
+  function close() {
+    clearStage(); auto = false;
+    fullscreenOff();
+    if (lb.open) lb.close();
+  }
+
+  lb.addEventListener("close", function () {
+    if (lb.open) return;                               // put back on top over the full-screen page: keep playing
+    clearStage(); auto = false; fullscreenOff();
+  });
   $("lbClose").addEventListener("click", close);
   $("lbPrev").addEventListener("click", function () { show(at - 1); });
   $("lbNext").addEventListener("click", function () { show(at + 1); });
   $("slideshow").addEventListener("click", function () {
-    var root = document.documentElement;
-    if (root.requestFullscreen) root.requestFullscreen().catch(function () {});
     open(0, true);
+    if (lb.open) fullscreenOn();
   });
   document.addEventListener("keydown", function (e) {
     if (!lb.open) return;
