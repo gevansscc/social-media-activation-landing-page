@@ -2,7 +2,7 @@
 """
 GradWall: hashtag social wall + moderation backend.
 
-Standard library only (Python 3.9+), so it runs on a stock Raspberry Pi OS
+Standard library only (Python 3.8+), so it runs on a stock Raspberry Pi OS
 without pip installs.
 
   python3 server/app.py                 # API only on 127.0.0.1:8787 (behind nginx)
@@ -14,6 +14,11 @@ Environment:
   GRADWALL_DATA             data folder (default: <project>/data)
   GRADWALL_HOST / GRADWALL_PORT
 """
+import sys
+if sys.version_info < (3, 8):
+    sys.exit("GradWall needs Python 3.8 or newer (this is %d.%d). On a Mac: brew install python, then use python3 from there."
+             % sys.version_info[:2])
+
 import argparse
 import base64
 import hashlib
@@ -28,7 +33,6 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-import sys
 import threading
 import time
 import traceback
@@ -108,7 +112,7 @@ def norm_iso(value):
         return now_iso()
     try:
         v = value.replace("Z", "+00:00")
-        v = re.sub(r"\.(\d{6})\d+", r".\1", v)          # trim >6 fractional digits
+        v = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), v)   # exactly 6 digits (Python < 3.11 needs it)
         v = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", v)    # +0000 -> +00:00
         dt = datetime.fromisoformat(v)
         if dt.tzinfo is None:
@@ -1077,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
         if etag:
             tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
             # nginx's gzip marks the tag weak (W/"..."); the content is the same, so it still matches.
-            sent = [t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")]
+            sent = [re.sub(r"^W/", "", t.strip()) for t in (self.headers.get("If-None-Match") or "").split(",")]
             if tag in sent:
                 self.send_response(304)
                 self.send_header("X-Server-Time", str(int(time.time() * 1000)))

@@ -179,6 +179,24 @@ class AdminApi(unittest.TestCase):
         code, out = self.post("/api/admin/host/clock", {"now": int(time.time() * 1000)})
         self.assertEqual((code, out["result"]["ok"]), (200, True))   # already right: nothing to do
 
+    def test_wall_revalidates(self):
+        """Walls ask "anything new?" with the ETag they have; nginx's gzip turns it into a weak W/"..." tag."""
+        with urllib.request.urlopen(self.base + "/api/wall") as r:
+            tag = r.headers["ETag"]
+        for sent in (tag, "W/" + tag, '"other", W/' + tag):
+            req = urllib.request.Request(self.base + "/api/wall", headers={"If-None-Match": sent})
+            with self.assertRaises(urllib.error.HTTPError) as cm:   # urllib treats 304 as an error
+                urllib.request.urlopen(req)
+            self.assertEqual(cm.exception.code, 304)
+            self.assertTrue(cm.exception.headers["X-Server-Time"])
+
+    def test_timestamps_from_social_networks(self):
+        for raw, want in (("2026-05-01T17:59:59.123456789Z", "2026-05-01T17:59:59Z"),
+                          ("2026-05-01T17:59:59.12Z", "2026-05-01T17:59:59Z"),
+                          ("2026-05-01T17:59:59+0200", "2026-05-01T15:59:59Z"),
+                          ("2026-05-01T17:59:59", "2026-05-01T17:59:59Z")):
+            self.assertEqual(app.norm_iso(raw), want, raw)
+
     def test_status(self):
         with urllib.request.urlopen(self.base + "/api/admin/host") as r:
             h = json.loads(r.read())
