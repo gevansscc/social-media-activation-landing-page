@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GradWall: Linksys LAPN300 setup sheet</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Printable setup sheet for the Linksys LAPN300 access point, for the set-up in the README with wired screens:
+  server → switch → LAPN300 (staff Wi-Fi untagged, upload Wi-Fi on VLAN 20) and the screens on the switch.
+  Print at 100%, portrait, US Letter or A4, "Background graphics" on. Two pages.
+-->
+<style>
+@font-face { font-family: "Archivo"; font-weight: 100 900; font-stretch: 62% 125%; src: url(../web/assets/fonts/archivo-latin-standard-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plex Mono"; font-weight: 400; src: url(../web/assets/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plex Mono"; font-weight: 500; src: url(../web/assets/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
+
+:root { --accent: #ff5a1f; --ink: #111; --muted: #6b6762; --line: #cfcac2; --sans: "Archivo", system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, monospace; }
+* { box-sizing: border-box; }
+html { background: #e9e6e0; }
+body { margin: 0; color: var(--ink); font: 9.6pt/1.38 var(--sans); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@page { margin: 0.5in 0.55in 0.55in; }
+
+.page { width: 7.4in; margin: 24px auto; padding: 0.5in 0.55in; background: #fff; box-shadow: 0 1px 12px rgba(0,0,0,.12); }
+@media print {
+  html { background: none; }
+  .page { width: auto; margin: 0; padding: 0; box-shadow: none; break-after: page; }
+  .page:last-child { break-after: auto; }
+}
+
+/* masthead */
+.mast { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3pt solid var(--ink); padding-bottom: 8pt; margin-bottom: 12pt; }
+.mast h1 { margin: 0; font-weight: 850; font-stretch: 62%; font-size: 38pt; line-height: .86; text-transform: uppercase; letter-spacing: -.005em; }
+.mast h1 .hash { color: var(--accent); }
+.mast .meta { text-align: right; font: 500 7.5pt/1.5 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.run { display: flex; justify-content: space-between; font: 500 7pt/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
+  border-bottom: 1pt solid var(--ink); padding-bottom: 5pt; margin-bottom: 12pt; }
+.run b { color: var(--ink); font-weight: 500; }
+
+/* sections */
+section { margin-bottom: 13pt; break-inside: avoid-page; }
+h2 { display: flex; align-items: baseline; gap: 8pt; margin: 0 0 5pt; font-weight: 850; font-stretch: 62%; font-size: 17pt; line-height: 1; text-transform: uppercase; }
+h2 .n { color: var(--accent); }
+h2 .when { margin-left: auto; font: 500 7pt/1 var(--mono); letter-spacing: .14em; color: var(--muted); }
+.lead { margin: 0 0 6pt; color: var(--muted); }
+
+/* checklist items */
+ul.check { list-style: none; margin: 0; padding: 0; border-top: .75pt solid var(--line); }
+ul.check li { display: grid; grid-template-columns: 13pt 1fr; gap: 0 7pt; padding: 3.6pt 0; border-bottom: .75pt solid var(--line); break-inside: avoid; }
+ul.check li::before { content: ""; width: 10pt; height: 10pt; margin-top: 1.2pt; border: 1.2pt solid var(--ink); border-radius: 1.5pt; }
+ul.check li > div > b:first-child { font-weight: 700; }
+ul.check .sub { display: block; color: var(--muted); font-size: 8.6pt; }
+ul.check li.key::before { border-color: var(--accent); background: linear-gradient(var(--accent), var(--accent)) left / 3pt 100% no-repeat; }
+code, .m { font: 400 8.3pt/1.3 var(--mono); }
+code { background: #f1efeb; padding: .5pt 2.5pt; border-radius: 2pt; overflow-wrap: anywhere; }
+pre { margin: 3pt 0 1pt; padding: 4pt 6pt; background: #f1efeb; border-left: 2pt solid var(--accent); font: 400 7.9pt/1.35 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tag { display: inline-block; font: 500 6.5pt/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; padding: 1.5pt 3.5pt; border: .75pt solid currentColor; border-radius: 2pt; vertical-align: 1pt; margin-left: 3pt; color: var(--muted); }
+.tag.hot { color: var(--accent); }
+
+/* fill-in fields */
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18pt; margin-bottom: 4pt; }
+.field { display: flex; align-items: flex-end; gap: 6pt; padding: 6pt 0 2pt; border-bottom: .75pt solid var(--ink); min-height: 18pt; }
+.field span { font: 500 6.8pt/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.field i { font-style: normal; font: 400 8.5pt/1 var(--mono); }
+.note { margin: 6pt 0 0; font-size: 8.4pt; color: var(--muted); }
+.note b { color: var(--ink); }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: top; padding: 3.6pt 5pt 3.6pt 0; border-bottom: .75pt solid var(--line); }
+th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); border-bottom: 1pt solid var(--ink); }
+.screens td:first-child { font-weight: 700; white-space: nowrap; }
+.screens td.box, .rounds td.box { width: 1%; }
+.box i { display: inline-block; width: 10pt; height: 10pt; border: 1.2pt solid var(--ink); border-radius: 1.5pt; vertical-align: -1.5pt; }
+.rounds th:not(:first-child), .rounds td:not(:first-child) { text-align: center; width: 9.5%; padding-right: 0; }
+.rounds td:first-child { font-size: 8.8pt; }
+.rounds .time { height: 17pt; border-bottom: 1pt solid var(--ink); }
+.moments td { height: 22pt; }
+.moments td.pre { color: var(--muted); font-size: 8.6pt; }
+.fix td:first-child { font-weight: 700; width: 31%; }
+.fix td { font-size: 8.5pt; padding-top: 3pt; padding-bottom: 3pt; }
+.fix pre { margin-top: 2pt; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18pt; }
+.pack ul.check { columns: 3; column-gap: 14pt; }
+.pack ul.check li { font-size: 8.6pt; padding: 2.6pt 0; }
+.pack ul.check li { break-inside: avoid; }
+.set td:first-child { font-weight: 700; width: 27%; }
+.set td:nth-child(2) { width: 38%; }
+.set td { font-size: 8.6pt; }
+.set td .m { font-size: 8pt; }
+.set td.box { width: 1%; }
+.set .look { display: block; color: var(--muted); font-size: 7.8pt; font-weight: 400; }
+.dia { margin: 2pt 0 6pt; padding: 6pt 8pt; background: #f1efeb; border-left: 2pt solid var(--accent); font: 400 8pt/1.35 var(--mono); white-space: pre; }
+.foot { margin-top: 10pt; font: 500 6.8pt/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ PAGE 1 -->
+<div class="page">
+  <header class="mast">
+    <h1><span class="hash">#</span>LAPN300 setup</h1>
+    <div class="meta">GradWall<br>Access point for the show floor<br>Page 1 of 2</div>
+  </header>
+
+  <section>
+    <h2><span class="n">00</span> This access point <span class="when">Fill in as you go</span></h2>
+    <div class="fields">
+      <div class="field"><span>MAC address (label)</span></div>
+      <div class="field"><span>Serial number</span></div>
+      <div class="field"><span>Firmware before</span></div>
+      <div class="field"><span>Firmware after</span></div>
+      <div class="field"><span>Address on the show network</span> <i>10.42.0.</i></div>
+      <div class="field"><span>Admin password held by</span></div>
+      <div class="field"><span>Staff Wi-Fi</span> <i>GradShow-Wall</i></div>
+      <div class="field"><span>Passphrase held by</span></div>
+      <div class="field"><span>Upload Wi-Fi</span> <i>GradShow-Share</i></div>
+      <div class="field"><span>Upload password</span></div>
+      <div class="field"><span>Channel</span> <i>1 · 6 · 11</i></div>
+      <div class="field"><span>Switch port</span></div>
+    </div>
+    <p class="note"><b>Don't write the admin password or the staff passphrase here.</b> Write who has them. The MAC address is how you find the access point's address on the show network (step 06).</p>
+  </section>
+
+  <p class="lead" style="margin-bottom:12pt"><b style="color:var(--ink)">What it is:</b> a 2.4 GHz-only access point (802.11n, 2×2), powered by 802.3af PoE. One channel for everyone, so the screens are wired and this is for guests' phones and staff laptops. It only does the radio: the GradWall server hands out every address and keeps the upload network sealed off. Menu names vary between firmware versions: look for the words in grey.</p>
+
+  <section>
+    <h2><span class="n">01</span> First login, on the bench <span class="when">Before the show week</span></h2>
+    <ul class="check">
+      <li><div><b>Cable it to a laptop:</b> laptop → injector <b>Data/LAN</b>; injector <b>PoE</b> → LAPN300. Wait 2 minutes for the lights to settle.</div></li>
+      <li><div><b>Give the laptop a fixed address</b> on that Ethernet port: <code>192.168.1.10</code>, mask <code>255.255.255.0</code>, no gateway.</div></li>
+      <li><div><b>Open</b> <code>http://192.168.1.252</code>. A factory-reset LAPN300 usually answers there, user <code>admin</code>, password <code>admin</code>.
+        <span class="sub">No answer? It may have kept an address from an earlier network: factory-reset it with the pinhole reset button (hold it until the lights flash; see the quick-start card), then try again.</span></div></li>
+      <li class="key"><div><b>Update the firmware</b> to the latest from Linksys support (Firmware Upgrade, or Maintenance › Firmware). Write the versions in 00.</div></li>
+      <li class="key"><div><b>Change the admin password.</b> <span class="sub">Administration › Management, or User Accounts.</span></div></li>
+      <li><div><b>Turn on HTTPS for the admin page</b> if offered, and leave <b>management over Wi-Fi off</b>. <span class="sub">Management Access: allow HTTPS; wireless management: off.</span></div></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">02</span> Its own address <span class="when">On the bench</span></h2>
+    <table class="set">
+      <thead><tr><th>Setting</th><th>Set to</th><th>Why</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>Connection type<span class="look">LAN Setting / IP address</span></td><td><b>DHCP</b> (automatic)</td><td>The server gives it a <code>10.42.0.x</code> address</td><td class="box"><i></i></td></tr>
+        <tr><td>Management VLAN<span class="look">VLAN › Management VLAN</span></td><td><b>1</b> (the default)</td><td>Its admin page stays on the staff network</td><td class="box"><i></i></td></tr>
+        <tr><td>Default / untagged VLAN<span class="look">VLAN › Default VLAN ID, untagged</span></td><td><b>1</b>, untagged (the default)</td><td>The staff network travels untagged</td><td class="box"><i></i></td></tr>
+        <tr><td>Time zone<span class="look">Time / NTP</span></td><td>Your time zone</td><td>Readable logs</td><td class="box"><i></i></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <p class="foot">GradWall · LAPN300 setup sheet · Full guide: README section 2 and 3 A2, docs/NETWORK-TRAFFIC.md</p>
+</div>
+
+<!-- ============================================================ PAGE 2 -->
+<div class="page">
+  <div class="run"><b>LAPN300 setup</b><span>Page 2 of 2 · Wi-Fi, radio, cables, the seal</span></div>
+
+  <section>
+    <h2><span class="n">03</span> The two Wi-Fi names <span class="when">Wireless › Basic settings, Security</span></h2>
+    <table class="set">
+      <thead><tr><th>Setting</th><th>Wi-Fi 1: staff</th><th>Wi-Fi 2: uploads</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>Name (SSID)<span class="look">SSID, enabled, broadcast on</span></td><td><code>GradShow-Wall</code></td><td><code>GradShow-Share</code></td><td class="box"><i></i></td></tr>
+        <tr><td>VLAN<span class="look">VLAN ID for this SSID</span></td><td><b>1</b> (untagged, the default)</td><td><b>20</b> <span class="tag hot">Must be 20</span></td><td class="box"><i></i></td></tr>
+        <tr><td>Security<span class="look">Security mode</span></td><td>WPA2-Personal (AES), long passphrase</td><td>WPA2-Personal (AES), the upload password, or none</td><td class="box"><i></i></td></tr>
+        <tr><td>Client isolation<span class="look">Wireless isolation (within SSID)</span></td><td>Off</td><td><b>On</b></td><td class="box"><i></i></td></tr>
+        <tr><td>Limits, if offered<span class="look">Per-client rate limit · max clients</span></td><td>None · 10</td><td>10 Mbps up and down · about 40</td><td class="box"><i></i></td></tr>
+        <tr><td>Captive portal · WPS<span class="look">Captive Portal, WPS</span></td><td>Off · off</td><td>Off · off (GradWall shows its own page)</td><td class="box"><i></i></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2><span class="n">04</span> The radio <span class="when">Wireless › Advanced, at the venue</span></h2>
+    <ul class="check">
+      <li><div><b>Channel:</b> fixed <b>1, 6 or 11</b>, the quietest at the venue. Never "auto": it can hop mid-show. <span class="look m" style="color:var(--muted)">Channel</span></div></li>
+      <li><div><b>Channel width: 20 MHz.</b> 40 MHz on 2.4 GHz collides with neighbours. <span class="m" style="color:var(--muted)">Channel bandwidth</span></div></li>
+      <li><div><b>Mode:</b> 802.11g/n mixed, no 802.11b. <b>Transmit power</b> full, <b>WMM</b> on. <span class="m" style="color:var(--muted)">Wireless network mode</span></div></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">05</span> Cables at the show <span class="when">Load-in</span></h2>
+    <div class="dia">Server (show port) ── switch ──┬── LAPN300  (PoE port, or through the injector)
+                               └── projector Pi · BrightSign 1 · BrightSign 2 · Surface Hub</div>
+    <table class="set">
+      <thead><tr><th>Smart switch port</th><th>VLAN 1 (staff)</th><th>VLAN 20 (uploads)</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>Server · LAPN300</td><td>untagged, PVID 1</td><td><b>tagged</b></td><td class="box"><i></i></td></tr>
+        <tr><td>Each screen · spare ports</td><td>untagged, PVID 1</td><td>not a member</td><td class="box"><i></i></td></tr>
+      </tbody>
+    </table>
+    <p class="note">An unmanaged switch needs no setting. Stand: 8–10 ft up, central to the floor, clear of metal and LED walls. Tape cables down.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">06</span> On the show network <span class="when">Before doors, every time</span></h2>
+    <ul class="check">
+      <li><div><b>Find its address:</b> on the server, <code>cat /var/lib/NetworkManager/dnsmasq-*.leases</code>, the line with its MAC. Open that address in a browser on the admin laptop (on GradShow-Wall).</div></li>
+      <li class="key"><div><b>Check the seal.</b> <span class="tag hot">Every time</span> A phone on <b>GradShow-Share</b> gets an address starting <code>10.43.0.</code>, and <code>http://gradshow.internal/admin/</code> shows the upload page, not a password prompt.
+        <span class="sub"><code>10.42.0.x</code> = Wi-Fi 2 isn't on VLAN 20: guests would be on the staff network. No address at all = VLAN 20 isn't tagged on the switch (05). Fix it before doors.</span></div></li>
+      <li><div><b>Staff check:</b> the admin laptop on <b>GradShow-Wall</b> gets <code>10.42.0.x</code> and opens <code>https://gradshow.internal/admin/</code>.</div></li>
+      <li><div><b>If it dies:</b> power-cycle it (unplug its cable 10 s). The wired screens keep playing without it; the admin laptop can plug into the switch.</div></li>
+    </ul>
+  </section>
+
+  <p class="foot">GradWall · LAPN300 setup sheet · Settings named as on most LAPN300 firmware: if a word differs, look for the nearest match</p>
+</div>
+
+</body>
+</html>

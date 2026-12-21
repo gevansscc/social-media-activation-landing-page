@@ -107,7 +107,7 @@ The screens sit 50–100 ft apart, on a private show network: **cabled to a swit
 
 Home mesh kits and travel routers usually can't do VLANs per Wi-Fi name, so they can't carry the sealed upload network. They're fine if you only use the staff network.
 
-**Linksys LAPN300:** it has everything above, but it's **2.4 GHz only** (802.11n). Wire the screens and keep its Wi-Fi for guests and staff laptops; set both Wi-Fi names on channel 1, 6 or 11 at 20 MHz. It's powered by 802.3af PoE. A factory-reset LAPN300 is usually at `192.168.1.252` (user and password `admin`) until it gets an address from the server; reset it with the pinhole button if not. Update its firmware from Linksys support and change the password before the show.
+**Linksys LAPN300:** it has everything above, but it's **2.4 GHz only** (802.11n). Wire the screens and keep its Wi-Fi for guests and staff laptops; set both Wi-Fi names on channel 1, 6 or 11 at 20 MHz. It's powered by 802.3af PoE. A factory-reset LAPN300 is usually at `192.168.1.252` (user and password `admin`) until it gets an address from the server; reset it with the pinhole button if not. Update its firmware from Linksys support and change the password before the show. **Printable setup sheet:** [docs/lapn300-setup-sheet.html](docs/lapn300-setup-sheet.html) (open it in a browser and print, 2 pages).
 
 **Placement:** central to the floor (and to any screens on Wi-Fi), above head height so the crowd doesn't block it, and away from metal partitions and big LED walls. One access point in the middle puts every screen within about 50 ft.
 
@@ -602,6 +602,7 @@ Dockerfile, compose.yaml   the Docker edition (see docs/PI-DOCKER.md)
 docker/                    container start-up, nginx settings, Docker settings, setup-pi.sh,
                            setup-shared.sh (a machine that runs other things too, see docs/SHARED-SERVER.md)
 docs/show-day-checklist.html  printable show-day checklist (4 pages)
+docs/lapn300-setup-sheet.html printable setup sheet for the Linksys LAPN300 access point (2 pages)
 docs/NETWORK-TRAFFIC.md    how much traffic the show makes, and how to keep it flowing
 docs/SHARED-SERVER.md      running the server on a shared Ubuntu machine (e.g. a Mac mini)
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
