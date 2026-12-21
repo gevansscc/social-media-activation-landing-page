@@ -183,7 +183,7 @@ Then `sudo docker stop wordpress` keeps it stopped across reboots.
 
 | Port on the machine | Goes to |
 |---|---|
-| **Show adapter** (USB/Thunderbolt) | the PoE injector's data-in port, then on to the access point (README section 2) |
+| **Show adapter** (USB/Thunderbolt) | the show's switch, which feeds the access point and the wired screens ([Wiring the screens](NETWORK-TRAFFIC.md#wiring-the-screens)); or, with every screen on Wi-Fi, straight to the PoE injector's data-in port |
 | **Built-in Ethernet** | the venue's network jack, or a travel router / phone hotspot with Ethernet, for internet (Bluesky, Mastodon, Instagram) |
 
 If there's no internet at the venue, uploads, moderation and the screens still work; only the hashtag sources stop.

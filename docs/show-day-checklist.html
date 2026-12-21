@@ -169,7 +169,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
     <h2><span class="n">03</span> Load-in <span class="when">About 3 h before doors</span></h2>
     <ul class="check">
       <li><div><b>Access point up:</b> central to the screens, 8–10 ft high, clear of metal partitions and LED walls. Cable taped down across walkways.</div></li>
-      <li><div><b>Cables:</b> Pi built-in Ethernet port → injector <b>Data/LAN</b>; injector <b>PoE</b> → access point. Internet adapter or tethered phone into the Pi.</div></li>
+      <li><div><b>Cables:</b> server's show port → switch → access point (PoE port or injector) and each screen. Internet into the server.</div></li>
       <li><div><b>Power on:</b> access point, then server Pi. Wait 2 minutes. Both Wi-Fi names show on a phone.</div></li>
       <li class="key"><div><b>Check the seal.</b> <span class="tag hot">Before doors, every time</span> A phone on <b>GradShow-Share</b> gets an address starting <code>10.43.0.</code>, and <code>http://gradshow.internal/admin/</code> shows the upload page, not a password prompt.
         <span class="sub">An address starting <code>10.42.0.</code> means the access point isn't tagging the upload Wi-Fi with VLAN 20: guests would be on the staff network. Fix it before going on.</span></div></li>
@@ -190,7 +190,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
         <tr><td class="box"><i></i></td><td>Surface Hub</td><td>Listening station + booth</td><td><b>Check by eye</b>: Edge, full screen, <code>https://gradshow.internal/listen/?booth=1</code></td><td>—</td></tr>
       </tbody>
     </table>
-    <p class="note">The <b>Screens</b> button in the admin page should say <b>3 screens live</b>. The listening station doesn't report there, so look at the Surface Hub yourself. <b>Signal</b> on a Pi: <code>nmcli -f IN-USE,SSID,SIGNAL dev wifi</code>: 60 or more is solid; under 40, move the access point closer or higher.</p>
+    <p class="note">The <b>Screens</b> button in the admin page should say <b>3 screens live</b>. The listening station doesn't report there, so look at the Surface Hub yourself. <b>Signal</b> (Wi-Fi Pi): <code>nmcli -f IN-USE,SSID,SIGNAL dev wifi</code>, 60+ is solid. Wired: write <b>cable</b>.</p>
   </section>
 
   <section>
@@ -268,14 +268,14 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
     <table class="fix">
       <tbody>
         <tr><td>Something wrong is on the wall</td><td>Un-approve it (it comes down in about 5 s), or click <b>Wall is live</b> to hide everything at once. Click again to resume.</td></tr>
-        <tr><td>A screen shows red under Screens</td><td>Check its power and HDMI. It rejoins by itself once it's back on the Wi-Fi. A BrightSign: power-cycle it. A Pi: <code>Ctrl</code>+<code>R</code> reloads the wall.</td></tr>
+        <tr><td>A screen shows red under Screens</td><td>Check its power and HDMI. It rejoins by itself once it's back on the network (check its cable). A BrightSign: power-cycle it. A Pi: <code>Ctrl</code>+<code>R</code> reloads the wall.</td></tr>
         <tr><td>Surface Hub back on its home screen</td><td>Open Edge, type <code>https://gradshow.internal/listen/?booth=1</code>, full screen. Without the booth: <code>http://10.42.0.1/listen/</code>.</td></tr>
         <tr><td>Internet drops</td><td>Nothing to do in a hurry: the wall, uploads and moderation keep working. Only new social posts wait. Check the adapter or the tethered phone.</td></tr>
         <tr><td>Guests' phones don't open the upload page</td><td>Check they joined <b>GradShow-Share</b>, then open <code>http://gradshow.internal</code>. iPhone: "Use without internet". Android: "Keep Wi-Fi connection".</td></tr>
         <tr><td>No sound on the projector</td><td>Check the speakers, the Pi's volume and output (right-click the speaker icon: HDMI or headphones), then reload the wall.</td></tr>
         <tr><td>"Your connection is not private"</td><td>That device hasn't installed the show's CA. Use a device that has, or click past it (<b>Advanced › Proceed</b>) on the show Wi-Fi only.</td></tr>
         <tr><td><code>502 Bad Gateway</code></td><td>The app stopped. On the server Pi: <code>sudo systemctl restart gradwall</code> (Docker: <code>sudo docker restart gradwall</code>).</td></tr>
-        <tr><td>The access point dies (Plan B)</td><td>On the server Pi, switch to its own Wi-Fi with <b>the same staff name and passphrase</b>; the screens rejoin by themselves:
+        <tr><td>The access point dies (Plan B)</td><td>Power-cycle it. <b>Wired screens keep playing</b> (the commands below would cut them off). All-Wi-Fi only: the server Pi's own Wi-Fi, <b>same staff name and passphrase</b>:
           <pre>sudo /opt/gradwall/deploy/setup-ap-network.sh --remove
 sudo /opt/gradwall/deploy/setup-hotspot.sh --ssid GradShow-Wall --password '…'</pre>
           <span class="m">Uploads need a USB Wi-Fi adapter: add <code>--guest-ssid GradShow-Share --guest-password '…'</code>.</span></td></tr>

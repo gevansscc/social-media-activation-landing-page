@@ -142,13 +142,15 @@ cat <<SHEET
  Set up the ACCESS POINT like this (in its own app or web page):
 ==================================================================================
  Cabling      Pi $TRUNK → PoE injector "Data/LAN in"; injector "PoE out" → access point
- Mode         Access point / bridge mode. NOT router mode, and its own DHCP server OFF.
+              Wired screens: Pi $TRUNK → switch; the switch → injector (or a PoE switch port) → access point,
+              and each screen into the switch (docs/NETWORK-TRAFFIC.md, "Wiring the screens")
+ Mode         Access point / bridge mode. NOT router mode, and its own DHCP server OFF (if it has one).
               (The Pi hands out every address.)
  Management   leave on the default untagged network: it gets an address from the Pi.
  Admin login  change the default password; turn off WPS and remote/cloud access you don't use.
 
  Wi-Fi 1      Name "$STAFF_SSID"   security WPA2/WPA3 Personal, long staff passphrase
-              VLAN: $(VL "$STAFF_VLAN")   bands: 2.4 + 5 GHz   (screens + admin laptop)
+              VLAN: $(VL "$STAFF_VLAN")   bands: all it has   (admin laptop, staff, and any screens on Wi-Fi)
 SHEET
 if [ "$GUEST_VLAN" != 0 ]; then
   if [ -n "$G_PASS" ]; then GSEC="WPA2 Personal, password: $G_PASS"; elif [ -n "$G_SSID" ]; then GSEC="open (no password)"; else GSEC="WPA2 Personal with a simple password, or open"; fi
@@ -158,11 +160,11 @@ if [ "$GUEST_VLAN" != 0 ]; then
 SHEET
 fi
 cat <<SHEET
- Placement    on a stand 8-10 ft up, central to the screens, clear of metal and crowds.
+ Placement    on a stand 8-10 ft up, central to the floor (and to any screens on Wi-Fi), clear of metal.
 ==================================================================================
 
  Server:      http://$DOMAIN   (fallback http://10.42.0.1)
- Screens:     run deploy/setup-display.sh on each with --ssid "$STAFF_SSID" (unchanged)
+ Screens:     run deploy/setup-display.sh on each: --wired (on the switch) or --ssid "$STAFF_SSID"
  Who's on:    cat /var/lib/NetworkManager/dnsmasq-*.leases   (staff: finds the access point's address)
 SHEET
 if [ "$GUEST_VLAN" != 0 ]; then

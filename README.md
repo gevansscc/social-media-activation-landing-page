@@ -45,7 +45,7 @@ Needs Python 3.8 or newer (`python3 --version`); nothing else to install.
 
 ## 2. The show network
 
-The screens sit 50–100 ft apart, so everything talks over a private Wi-Fi network. **A Wi-Fi access point on a stand** broadcasts it, and the **server Pi** sits behind the access point as the router and gatekeeper: it hands out every address, answers `gradshow.internal`, shares the internet, and seals off the guest upload network. The access point only does the radio work, which is what it's good at.
+The screens sit 50–100 ft apart, on a private show network: **cabled to a switch** where a cable can reach (recommended), or over Wi-Fi. **A Wi-Fi access point on a stand** broadcasts the Wi-Fi for staff and guests, and the **server Pi** sits behind the access point as the router and gatekeeper: it hands out every address, answers `gradshow.internal`, shares the internet, and seals off the guest upload network. The access point only does the radio work, which is what it's good at.
 
 ```
                                    internet
@@ -71,6 +71,7 @@ The screens sit 50–100 ft apart, so everything talks over a private Wi-Fi netw
 - People use **`http://gradshow.internal`**: the wall at `/display/`, moderation at `/admin/`. The server Pi's own DNS answers that name for everything on the show network; nothing outside the network can look it up. `http://10.42.0.1` always works as a fallback.
 - The screen Pis use the IP address (`10.42.0.1`) directly. Nobody reads their address bar, and skipping the name lookup removes one thing that could fail.
 - The admin laptop joins the staff Wi-Fi. It also gets internet through the server Pi, so "original ↗" links open, though it doesn't need internet to moderate.
+- **Wired screens** (recommended, and a must with a 2.4 GHz-only access point such as the Linksys LAPN300): put a switch between the server and the access point, and cable each screen into it. They're on the staff network, just like on GradShow-Wall. The diagram above shows the all-Wi-Fi version; [docs/NETWORK-TRAFFIC.md](docs/NETWORK-TRAFFIC.md#wiring-the-screens) has the wired one, which switch to buy and how to set it up.
 - **The two Wi-Fi names travel down one cable** as two separate networks (the upload one is tagged *VLAN 20*). The Pi keeps them apart, so the access point never decides who can reach what. Section 6 has the details.
 - **If the internet drops**, the wall keeps playing and moderation keeps working. Only new social posts wait, and they're picked up when the connection returns.
 
@@ -90,9 +91,10 @@ The screens sit 50–100 ft apart, so everything talks over a private Wi-Fi netw
 |---|---|
 | Server Pi | Pi 5 or Pi 4 with 4 GB or more, official power supply. **A Pi 2B also works** with the access point setup and `install.sh` (not Docker): it has no built-in Wi-Fi, so it needs the access point, plus a USB-Ethernet adapter or a tethered phone for internet |
 | Access point | A business-style PoE ceiling/wall access point that can run **without a cloud controller**, for example a TP-Link Omada EAP (standalone mode) or a Grandstream GWN. Wi-Fi 6, dual band. See the checklist below |
-| PoE injector | Match the access point (802.3af or 802.3at). Many access points come with one |
+| PoE injector | Match the access point (802.3af or 802.3at). Many access points come with one. Not needed with a PoE switch |
+| Switch (for wired screens) | An 8-port gigabit **PoE smart switch with 802.1Q VLANs** (it powers the access point too), or any gigabit switch plus the injector. See [Wiring the screens](docs/NETWORK-TRAFFIC.md#wiring-the-screens) |
 | Stand | A lighting or speaker stand with the access point zip-tied or clamped at the top, 8–10 ft up |
-| Cable | One Cat6 Ethernet cable from the Pi to the injector (and on to the stand), up to 300 ft. Tape it down across walkways |
+| Cable | One Cat6 Ethernet cable from the Pi to the injector (and on to the stand), plus one per wired screen. Up to 300 ft each. Tape them down across walkways |
 | Internet for the Pi | A USB-Ethernet adapter (about $15) if the venue has a network jack, a phone on USB tethering, or the venue Wi-Fi through the Pi's built-in Wi-Fi. The Pi's own Ethernet port goes to the access point |
 | Screen Pis | Any Pi 4 or 5 per screen (a Pi 400 or a mini PC with Chromium also works) |
 
@@ -105,7 +107,9 @@ The screens sit 50–100 ft apart, so everything talks over a private Wi-Fi netw
 
 Home mesh kits and travel routers usually can't do VLANs per Wi-Fi name, so they can't carry the sealed upload network. They're fine if you only use the staff network.
 
-**Placement:** central to the screens, above head height so the crowd doesn't block it, and away from metal partitions and big LED walls. One access point in the middle puts every screen within about 50 ft.
+**Linksys LAPN300:** it has everything above, but it's **2.4 GHz only** (802.11n). Wire the screens and keep its Wi-Fi for guests and staff laptops; set both Wi-Fi names on channel 1, 6 or 11 at 20 MHz. It's powered by 802.3af PoE. A factory-reset LAPN300 is usually at `192.168.1.252` (user and password `admin`) until it gets an address from the server; reset it with the pinhole button if not. Update its firmware from Linksys support and change the password before the show.
+
+**Placement:** central to the floor (and to any screens on Wi-Fi), above head height so the crowd doesn't block it, and away from metal partitions and big LED walls. One access point in the middle puts every screen within about 50 ft.
 
 ## 3. Set up, step by step
 
@@ -165,7 +169,7 @@ sudo /opt/gradwall/deploy/setup-hotspot.sh --ssid GradShow-Wall --password 'long
 - `--ap-iface wlan1`: broadcast from a USB adapter with an antenna instead of the built-in Wi-Fi.
 - `--remove`: take the hotspot down.
 
-**Plan B on the day:** if the access point dies, run `sudo /opt/gradwall/deploy/setup-ap-network.sh --remove`, then `setup-hotspot.sh` with **the same staff Wi-Fi name and passphrase**. The screens rejoin by themselves.
+**Plan B on the day:** if the access point dies, power-cycle it first. **With wired screens, stop there**: they keep playing without it, and the commands below would cut them off (only Wi-Fi is lost: the admin laptop can plug into the switch). In an all-Wi-Fi setup, run `sudo /opt/gradwall/deploy/setup-ap-network.sh --remove`, then `setup-hotspot.sh` with **the same staff Wi-Fi name and passphrase**. The screens rejoin by themselves.
 
 **The friendly name** (`--domain`, either script): keep the `.internal` ending. It's reserved for private networks (ICANN, 2024), so it can't clash with a real website. Avoid endings such as `.app` and `.dev`, which browsers only open over HTTPS (the scripts refuse them), and `.local`, which many Android phones ignore. A name under a domain the program already owns (e.g. `wall.yourschool.edu`) also works.
 
@@ -203,7 +207,17 @@ Then open `https://gradshow.internal/admin/`: the browser shows its usual padloc
 
 ### B. Each screen Pi
 
-In the `gradwall` folder on each screen Pi, run one of these with that screen's name. The password is the staff Wi-Fi passphrase (the one you set on the access point):
+In the `gradwall` folder on each screen Pi, run one of these with that screen's name.
+
+**Wired** (cabled to the show's switch; recommended):
+
+```bash
+sudo ./deploy/setup-display.sh --wired --name "Projector"
+```
+
+Add `--ssid GradShow-Wall --password '...'` as well if you'd like Wi-Fi as a backup when the cable is pulled; the cable always wins while it's plugged in.
+
+**Wi-Fi.** The password is the staff Wi-Fi passphrase (the one you set on the access point):
 
 ```bash
 sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passphrase' --name "Projector"
@@ -215,7 +229,7 @@ sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passph
 
 Then reboot it with `sudo reboot`. The script:
 
-- joins the show network and turns off Wi-Fi power saving, which causes dropouts
+- joins the show network (cable, Wi-Fi or both) and turns off Wi-Fi power saving, which causes dropouts
 - logs in to the desktop automatically and turns off screen blanking
 - opens the wall full screen at every boot, after waiting for the server
 - restarts the browser if it ever closes
@@ -240,13 +254,13 @@ sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passph
 
 ### B2. BrightSign players and the Surface Hub
 
-The pages need nothing installed on a screen: any player with a modern web browser can show them. Every screen, whatever it is, joins the **staff** Wi-Fi (GradShow-Wall), never the upload Wi-Fi.
+The pages need nothing installed on a screen: any player with a modern web browser can show them. Every screen, whatever it is, is on the **staff** network: a cable to the show's switch (recommended) or the staff Wi-Fi (GradShow-Wall), never the upload Wi-Fi.
 
 **A good split for four screens:** the projector shows the wall with sound (`&sound=1`); the two BrightSign screens show the wall silently, landscape or portrait; the Surface Hub, which is a touch screen with good speakers and a microphone, is the listening station and **voice booth** (`/listen/?booth=1`), where guests hear voice messages and record their own.
 
 **BrightSign** (in BrightAuthor:connected):
 
-1. **Network:** in the player's setup (Setup › Network, or when you make its setup files), choose Wi-Fi, the staff network name and passphrase, and leave addresses on DHCP. A player without Wi-Fi needs a cable to a switch port on the staff network; the access point's own spare port is often on the upload network or the VLAN trunk, so check before you plug in.
+1. **Network:** in the player's setup (Setup › Network, or when you make its setup files), choose **Ethernet** with addresses on DHCP, and cable it to the show's switch. (Or Wi-Fi, with the staff network name and passphrase.) Don't use the access point's own spare port, if it has one: it's often on the upload network or the VLAN trunk.
 2. **Presentation:** make a presentation at the screen's resolution (1920×1080, or set **Display orientation: Portrait** for the vertical screens). Add an **HTML5** (web page) state with a **URL**:
    - landscape: `http://gradshow.internal/display/?name=BrightSign%201`
    - portrait: `http://gradshow.internal/display/?name=BrightSign%202&layout=portrait`
@@ -259,7 +273,7 @@ Tested in Chromium 87, the oldest browser engine BrightSign OS 9 uses (newer pla
 **Microsoft Surface Hub:**
 
 - The browser is Microsoft Edge. On a Surface Hub running **Teams Rooms**, Edge is off until your IT team turns it on (it needs a Teams Rooms Pro licence), and it runs as a private session that clears itself when someone taps **End session**. A Surface Hub 2S still on **Windows 10 Team** has Edge too, but that system no longer gets updates.
-- The Hub is usually managed by IT. Ask them to let it join the staff Wi-Fi (Settings › Network & Internet), or bring its cable to the staff network.
+- The Hub is usually managed by IT. Plug its Ethernet port into the show's switch (it uses the cable by itself), or ask IT to let it join the staff Wi-Fi (Settings › Network & Internet).
 - Open Edge, type `http://gradshow.internal/listen/` (with the `http://`), and make it full screen. For the wall instead: `http://gradshow.internal/display/?name=Surface%20Hub`.
 - **For the voice booth** (guests record a message on the Hub itself), open `https://gradshow.internal/listen/?booth=1` instead. Browsers only allow the microphone on an `https://` page, so this needs HTTPS (section 3, A4) and three things from IT:
   1. **Install the show's CA** on the Hub (`/gradshow-ca.crt`, from the admin laptop) as a trusted root, through Intune or a provisioning package. Check the fingerprint against the one `setup-https.sh` printed.
@@ -531,6 +545,8 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | Problem | Fix |
 |---|---|
 | Guests' phones don't pop up the upload page | Make sure they joined the upload Wi-Fi, then have them open `http://gradshow.internal`. On the Pi: `systemctl status gradwall-guest-dns gradwall-guest-firewall`. |
+| A wired screen gets no address (or one starting `169.254.`) | Check its cable and the switch port's light. On a smart switch, its port needs VLAN 1 untagged and PVID 1 ([Wiring the screens](docs/NETWORK-TRAFFIC.md#wiring-the-screens)). A screen Pi: was it set up with `--wired`? |
+| After adding a switch, phones on the upload Wi-Fi get no address | On a smart switch, VLAN 20 must be **tagged** on both the server's port and the access point's port. Then do the "check the seal" test again. |
 | Screens or laptop get no address from the access point's Wi-Fi | The access point is in router mode or its DHCP is on. Switch it to access point / bridge mode with DHCP off. Check the cable goes into the Pi's built-in port. |
 | A phone on the upload Wi-Fi gets a `10.42.0.x` address, or can open `/admin/` | Wi-Fi 2 isn't tagged with VLAN 20 on the access point. Fix it before guests arrive. |
 | Server Pi has no internet after switching to the access point | Its Ethernet port now goes to the access point. Use a USB-Ethernet adapter, USB tethering, or `--uplink-ssid` (section 3, A2). |

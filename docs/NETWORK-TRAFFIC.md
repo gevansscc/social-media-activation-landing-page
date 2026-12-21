@@ -73,26 +73,40 @@ Guests' phones on GradShow-Share have **no internet** (the upload network is sea
 
 ## Wiring the screens
 
-Every screen in the plan has an Ethernet port: the screen Pis, the BrightSign players and the Surface Hub. If a cable can reach, use it.
-
-**With an unmanaged switch** (any basic gigabit switch, about $20):
+Every screen in the plan has an Ethernet port: the screen Pis, the BrightSign players and the Surface Hub. If a cable can reach, use it. Wired screens take no Wi-Fi airtime at all, which leaves the whole radio to guests' uploads. **With a 2.4 GHz-only access point (such as the Linksys LAPN300), wire every screen**: one 2.4 GHz channel is a lot less room than a dual-band access point has.
 
 ```
-Server Pi (built-in port) ── switch ──┬── PoE injector ── access point
-                                      ├── projector Pi
-                                      ├── BrightSign 1
-                                      ├── BrightSign 2
-                                      └── Surface Hub
+Server (show port) ── switch ──┬── access point  (PoE switch port, or through a PoE injector)
+                               ├── projector Pi
+                               ├── BrightSign 1
+                               ├── BrightSign 2
+                               └── Surface Hub
 ```
 
-- The switch passes both networks through to the access point unchanged, as before.
-- Anything plugged into the switch is on the **staff** network (it gets a `10.42.0.x` address). That's right for screens, and it's why **nothing a guest controls may be plugged in**: keep the switch out of reach.
-- Screen Pis set up with `setup-display.sh` keep their Wi-Fi as a backup and prefer the cable when it's there. BrightSign: choose Ethernet in the player's network setup. Surface Hub: IT plugs it in; it uses the cable by itself.
-- Check each wired screen still appears under **Screens** in the admin page.
+- Anything plugged into the switch is on the **staff** network (it gets a `10.42.0.x` address). That's right for screens, and it's why **nothing a guest controls may be plugged in**: keep the switch and its spare ports out of reach.
+- Ethernet is good to **300 ft (100 m) per cable**. Use Cat6, and tape cables down across walkways (or run them along walls).
+- **Screen Pis:** `sudo ./deploy/setup-display.sh --wired --name "Projector"` (add `--ssid` and `--password` too for Wi-Fi as a backup if the cable is pulled). **BrightSign:** choose Ethernet in the player's network setup, addresses on DHCP. **Surface Hub:** plug it in; it uses the cable by itself.
+- Check each wired screen appears under **Screens** in the admin page, and that its address starts `10.42.0.`.
 
-**With a managed switch** (an "easy smart" or "web managed" switch with VLANs): set the ports for the **Pi** and the **access point** to carry the staff network *untagged* and VLAN 20 *tagged*; set every **screen port** to the staff network untagged only, with VLAN 20 off. Then even a cable plugged into the wrong port can't reach the upload network.
+**Which switch.**
 
-Long runs: Ethernet is good to 300 ft per cable. Tape cables down across walkways, as in the README.
+| | What it does | Example |
+|---|---|---|
+| **PoE smart switch** (recommended) | Powers the access point itself (no injector), and keeps the upload network off the screen ports | an 8-port gigabit "Easy Smart" / "Smart Managed Plus" switch with PoE and **802.1Q VLANs**, such as TP-Link TL-SG108PE or Netgear GS308EP (about $60–90) |
+| Unmanaged switch + the PoE injector | Simplest. The upload network's tagged traffic also reaches the screen ports, where the screens ignore it | any gigabit switch (about $20) |
+
+Look for **802.3af** (or 802.3at, which also powers af devices) on the PoE ports if the switch powers the access point. The LAPN300 is an 802.3af device.
+
+**Setting up a smart switch** (in its web page or app, under *VLAN › 802.1Q VLAN*; leave everything else at its defaults):
+
+| Port | VLAN 1 (staff, default) | VLAN 20 (uploads) | PVID |
+|---|---|---|---|
+| Server's show port | untagged | **tagged** | 1 |
+| Access point | untagged | **tagged** | 1 |
+| Every screen port | untagged | not a member | 1 |
+| Spare ports | untagged, or turn the port off | not a member | 1 |
+
+Then even a screen cable in the wrong port can't reach the upload network, and a guest's phone on the upload Wi-Fi can't reach a screen. Change the switch's admin password, and do the **check the seal** test from the README (section 3, A2, step 4) after wiring.
 
 ## Settings on the access point
 
@@ -101,6 +115,7 @@ Names differ between brands; look for these in the access point's own app or web
 | Setting | GradShow-Wall (staff) | GradShow-Share (guests) |
 |---|---|---|
 | Band | 5 GHz only, if every staff device supports it (Pi 3B+/4/5, BrightSign, Surface Hub, recent laptops all do). Otherwise both | Both bands, with **band steering** on, so phones that can use 5 GHz do |
+| Band, on a 2.4 GHz-only access point (e.g. LAPN300) | 2.4 GHz: keep it for the admin laptop and staff, with the screens wired | 2.4 GHz. Pick channel 1, 6 or 11, whichever is quietest at the venue, at 20 MHz |
 | Per-client rate limit | none | **20 Mbps** up and down (10 Mbps with a Pi 2B) |
 | Max clients | none | about 60 (more phones than that and everyone gets slow) |
 | Client isolation | off (the admin laptop doesn't need to reach screens, but nothing breaks) | **on** (as the README says) |
