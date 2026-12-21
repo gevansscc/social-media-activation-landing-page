@@ -329,6 +329,7 @@ The wall picks its layout from the screen shape. To force one, add `?layout=port
 - **New approved posts jump the queue** and carry a "Just posted" badge.
 - **Pinned** posts come round about every fourth slide.
 - If you un-approve the post on screen, it comes down within about 5 seconds.
+- **The show logo** at the top of the header, and on the paused screen, once you upload one (**Settings › Afterglow › Show logo**). Screens pick it up within a few seconds. On a landscape screen with the QR code, "Up next" then shows one row of four instead of two, to make room.
 - "Up next" thumbnails, a ticker of recent captions along the bottom, and a **live count** ("128 posts shared") that ticks up in the accent colour as you approve posts.
 - **Milestones:** when the count reaches 25, 50, 100 and so on, every screen celebrates together for 12 seconds (the number counting up and a burst of confetti), then goes back to the posts. Each milestone happens once. Choose the numbers, or turn it off, in **Settings › The wall**. If several are passed at once (a bulk approve), only the biggest is celebrated, and a celebration waits until any moment you've started (section 5) has ended.
 - With no approved posts, the wall shows a "Your post could be here" invitation.
@@ -493,7 +494,7 @@ It's a plain folder of files with no server code, so you can put it on any web h
 **After the show:**
 
 1. In **Settings › Afterglow**, write the message for the top of the page and choose whether search engines may list it (by default they're asked not to). Click **Save settings**.
-   - **Show logo (optional):** click **Upload PNG…** in the same section. It goes at the top of the page, above the show's name. Use a PNG with a see-through background in white or a light colour (the page is dark), ideally 400 pixels tall or more. Hidden details in the file (author, software, location) are removed when it's uploaded. It's saved right away and included in USB backups; **Remove** takes it off. Build the afterglow again after changing it.
+   - **Show logo (optional):** click **Upload PNG…** in the same section. It goes at the top of the page, above the show's name, and on the wall screens (see section 4). Use a PNG with a see-through background in white or a light colour (the page is dark), ideally 400 pixels tall or more. Hidden details in the file (author, software, location) are removed when it's uploaded. It's saved right away and included in USB backups; **Remove** takes it off. Build the afterglow again after changing it.
 2. Click **Build the afterglow**. It takes seconds on a Pi 4 or 5, and about a minute per 100 voice messages on a Pi 2 (an estimate). The status line says how many posts went in and the size.
 3. Click **Preview ↗** to check it, then **Download .zip**.
 4. Unzip it and upload the `afterglow` folder to your web host, with `index.html` at the top. For GitHub Pages, put the folder's contents in a repository and turn on Pages in its settings; for Netlify, drag the folder onto app.netlify.com/drop.

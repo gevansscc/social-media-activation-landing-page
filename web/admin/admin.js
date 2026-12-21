@@ -628,11 +628,11 @@
         r.readAsDataURL(f);
       });
       const { logo } = await api("/api/admin/branding/logo", { png });
-      renderLogo(logo, "Saved. Build the afterglow again to use it.");
+      renderLogo(logo, "Saved. The screens show it within a few seconds; build the afterglow again to add it there.");
     } catch (err) { say(err.message, true); }
   };
   $("logoRemove").onclick = async () => {
-    try { renderLogo((await api("/api/admin/branding/logo/remove", {})).logo, "Removed. Build the afterglow again to update it."); }
+    try { renderLogo((await api("/api/admin/branding/logo/remove", {})).logo, "Removed from the screens. Build the afterglow again to take it off there too."); }
     catch (err) { toast(err.message, null, true); }
   };
 

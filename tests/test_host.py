@@ -312,6 +312,10 @@ class LogoApi(unittest.TestCase):
         self.assertEqual((logo["w"], logo["h"]), (300, 120))
         code, body = self.call("/api/admin/branding/logo.png")
         self.assertEqual((code, body), (200, png(300, 120)))
+        # the wall gets it, versioned, from a public address
+        cfg = json.loads(self.call("/api/wall")[1])["config"]
+        self.assertTrue(cfg["logo"].startswith("/api/branding/logo.png?v="), cfg["logo"])
+        self.assertEqual(self.call(cfg["logo"]), (200, png(300, 120)))
 
         # the afterglow puts it in the header
         out_dir = Path(tempfile.mkdtemp())
@@ -325,6 +329,8 @@ class LogoApi(unittest.TestCase):
         code, out = self.call("/api/admin/branding/logo/remove", {})
         self.assertEqual((code, json.loads(out)["logo"]), (200, None))
         self.assertEqual(self.call("/api/admin/branding/logo.png")[0], 404)
+        self.assertIsNone(json.loads(self.call("/api/wall")[1])["config"]["logo"])
+        self.assertEqual(self.call("/api/branding/logo.png")[0], 404)
         afterglow.build([], s, app.MEDIA_DIR, out_dir, lambda r: True, False, None, app.BRAND_DIR / "logo.png")
         self.assertNotIn('class="logo"', (out_dir / "afterglow" / "index.html").read_text())
         self.assertFalse((out_dir / "afterglow" / "assets" / "logo.png").exists())

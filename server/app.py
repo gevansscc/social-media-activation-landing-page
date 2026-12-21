@@ -1269,6 +1269,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_submit()
         if key == ("POST", "/api/submit-video"):
             return self.api_submit_video()
+        if key == ("GET", "/api/branding/logo.png"):
+            # The show's logo, for the wall (it's public anyway: on every screen). Versioned by ?v=, so cached.
+            if not logo_info():
+                raise ApiError(404, "No logo")
+            return self.send_file(BRAND_DIR, "logo.png")
         if key == ("GET", "/api/listen"):
             return self.api_listen()
         if key == ("GET", "/api/admin/posts"):
@@ -1368,6 +1373,8 @@ class Handler(BaseHTTPRequestHandler):
         cfg["submit_enabled"] = bool(s["sources"]["submit"].get("enabled"))
         cfg["video_enabled"] = videos_open(s)
         cfg["audio_enabled"] = audio_open(s)
+        logo = logo_info()
+        cfg["logo"] = f"/api/branding/logo.png?v={logo['v']}" if logo else None
         cfg["networks"] = [label for key, label in (("instagram", "Instagram"), ("bluesky", "Bluesky"), ("mastodon", "Mastodon"))
                            if s["sources"][key].get("enabled")]
         posts = []

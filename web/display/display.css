@@ -57,6 +57,11 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
   margin: 22px 0 0; font-weight: 400; font-stretch: 100%;
   font-size: 34px; line-height: 1.1; letter-spacing: -.01em; color: var(--ink);
 }
+/* the show's logo (Settings › Afterglow › Show logo): fixed height, never stretched */
+.logo { display: block; width: auto; height: 76px; max-width: 100%; object-fit: contain; object-position: left center; margin: 0 0 28px; }
+.logo[hidden] { display: none; }
+.portrait .head .logo { height: 92px; margin-bottom: 30px; }
+.paused .logo { height: 130px; max-width: 70%; margin-bottom: 56px; }
 .portrait .tag { margin-top: 26px; }
 .portrait .tagline { font-size: 38px; }
 
@@ -149,6 +154,7 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 .portrait .next { flex: 1; display: flex; flex-direction: column; }
 .label { display: flex; justify-content: space-between; font: 500 18px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding-bottom: 14px; border-bottom: 1.5px solid var(--line); margin-bottom: 16px; }
 .thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.foot.tight .thumb:nth-child(n+5) { display: none; }   /* one row when the column is full (see fitFoot) */
 .portrait .thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }
 .portrait .next { min-height: 0; }
 .thumb { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--panel); }

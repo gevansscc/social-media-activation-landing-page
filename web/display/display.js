@@ -63,6 +63,17 @@
     fitWidth(tag, tag.parentElement.clientWidth, p ? 300 : 190);
     const pt = $("pTag");
     fitWidth(pt, stage.clientWidth - (p ? 160 : 240) - 4, p ? 360 : 420);
+    fitFoot();
+  }
+
+  // Landscape: the right column holds the header (logo, hashtag, tagline), the QR code and "Up next".
+  // When they don't all fit (a logo, a long tagline), "Up next" shows one row instead of two.
+  function fitFoot() {
+    const foot = document.querySelector(".foot");
+    foot.classList.remove("tight");
+    if (isPortrait()) return;
+    const first = [...foot.children].find(c => !c.hidden);
+    if (first && first.getBoundingClientRect().top < foot.getBoundingClientRect().top - 1) foot.classList.add("tight");
   }
 
   // Fit a text-only post into its poster box.
@@ -99,6 +110,16 @@
     $("pTag").textContent = "";
     $("pTag").append(el("span", "hash", "#"), cfg.hashtag);
     $("pMsg").textContent = cfg.pause_message || cfg.tagline;
+    ["logo", "pLogo"].forEach(id => {
+      const img = $(id);
+      if (!cfg.logo) { img.hidden = true; img.removeAttribute("src"); img.onload = img.onerror = null; return; }
+      img.alt = cfg.title;
+      if (img.getAttribute("src") !== cfg.logo) {
+        img.onload = () => { img.hidden = false; fitFoot(); };
+        img.onerror = () => { img.hidden = true; fitFoot(); };     // a broken logo never leaves a broken-image icon on the wall
+        img.src = cfg.logo;
+      }
+    });
 
     const guestWifi = (cfg.guest_wifi_ssid || "").trim();
     const url = guestWifi ? GW.wifiQrText(guestWifi, cfg.guest_wifi_password) : submitUrl();
