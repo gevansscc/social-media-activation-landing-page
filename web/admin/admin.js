@@ -43,6 +43,7 @@
       n.toggleAttribute("data-zero", !v);
     });
     document.title = (s.pending ? `(${s.pending}) ` : "") + "Moderation · GradWall";
+    renderDeleteAll();
     const n = s.videos_processing || 0, busy = $("videoBusy");
     busy.hidden = !n;
     renderMoment(s.takeover);
@@ -143,6 +144,7 @@
     if (p.status === "approved" && agEligible(p))
       btn("small wide", p.archive_hide ? "Put back in afterglow" : "Leave out of afterglow", null, () => toggleAfterglow(p.id));
     if (p.author_handle && p.source !== "submit") btn("small wide", "Block this author", null, () => blockAuthor(p));
+    btn("small wide del", "Delete", null, () => deletePosts([p.id]));
     return acts;
   }
 
@@ -188,7 +190,17 @@
     renderBulk();
   }
 
+  function renderDeleteAll() {
+    const b = $("deleteAll");
+    const n = stats ? stats[tab] || 0 : 0;
+    const name = { pending: "Pending", flagged: "Flagged", rejected: "Rejected" }[tab];
+    b.hidden = !name || !posts.length;
+    if (b.hidden) return;
+    b.textContent = query || source ? "Delete all shown" : `Delete all ${n} in ${name}`;
+  }
+
   function renderBulk() {
+    renderDeleteAll();
     for (const id of [...checked]) if (!cards.has(id)) checked.delete(id);
     $("bulk").hidden = checked.size === 0;
     $("selCount").textContent = checked.size ? `${checked.size} selected` : "Select all";
@@ -289,9 +301,45 @@
     } catch (e) { toast(e.message, null, true); }
   }
 
+  // Deleting: off the admin page and the wall at once; Undo for a few seconds, then the post's text, names
+  // and files are wiped from the server for good (a marker stays, so the hashtag check doesn't bring it back).
+  async function deletePosts(ids, all) {
+    let body = all ? { all: tab, source, q: query } : { ids };
+    if (all) {
+      const name = { pending: "Pending", flagged: "Flagged", rejected: "Rejected" }[tab];
+      const c = stats[tab] || 0;
+      const n = query || source ? "every post shown" : c === 1 ? "the 1 post" : `all ${c} posts`;
+      const filt = (source ? ` from ${SOURCE_LABEL[source] || source}` : "") + (query ? ` matching "${query}"` : "");
+      if (!confirm(`Delete ${n} in ${name}${filt}?\n\nTheir photos, videos and voice messages are removed from the server. ` +
+                   "You can undo it for a few seconds.")) return;
+    } else if (ids.length > 1 && !confirm(`Delete ${ids.length} posts?\n\nTheir photos, videos and voice messages are removed ` +
+                                          "from the server. You can undo it for a few seconds.")) return;
+    ids.forEach(id => { const n = cards.get(id); if (n) n.classList.add("leaving"); });
+    try {
+      const data = await api("/api/admin/delete", body);
+      const gone = new Set(data.deleted);
+      posts = posts.filter(p => !gone.has(p.id));
+      gone.forEach(id => checked.delete(id));
+      renderStats(data.stats);
+      setTimeout(render, 180);
+      const n = data.deleted.length;
+      if (!n) return toast("Nothing to delete");
+      toast(`${n} ${n === 1 ? "post" : "posts"} deleted`, async () => {
+        try { const r = await api("/api/admin/restore", { ids: data.deleted }); renderStats(r.stats); toast(r.restored ? "Put back" : "Too late to undo"); }
+        catch (e) { toast(e.message, null, true); }
+        load();
+      });
+    } catch (e) {
+      ids.forEach(id => { const n = cards.get(id); if (n) n.classList.remove("leaving"); });
+      toast(e.message, null, true);
+    }
+  }
+  $("deleteAll").onclick = () => deletePosts([], true);
+
   async function bulk(status) {
     const ids = [...checked];
     if (!ids.length) return;
+    if (status === "delete") return deletePosts(ids);
     if (status === "approved" && ids.length > 1 && !confirm(`Put ${ids.length} posts on the wall?`)) return;
     try {
       const data = await api("/api/admin/bulk", { ids, status });
@@ -372,6 +420,7 @@
       p: () => id && togglePin(id), " ": () => id && openLightbox(id), enter: () => id && openLightbox(id),
       o: () => { const p = posts.find(x => x.id === id); if (p && p.permalink) open(p.permalink, "_blank", "noopener"); },
       x: () => { const n = cards.get(id); if (n) n.querySelector(".sel input").click(); },
+      delete: () => id && deletePosts([id]),
       "?": () => $("keys").showModal(),
     };
     if (/^[1-6]$/.test(k)) { switchTab(TABS[+k - 1]); e.preventDefault(); return; }

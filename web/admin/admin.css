@@ -19,6 +19,8 @@ button:focus-visible, .ghost:focus-visible, input:focus-visible, select:focus-vi
 button.ok { background: var(--ok); border-color: var(--ok); color: #04170c; font-weight: 600; }
 button.no { background: transparent; border-color: #5a2a2a; color: #ff8c8c; }
 button.no:hover { background: #2a1414; border-color: var(--no); }
+button.del { background: transparent; border-color: var(--line); color: var(--muted); }
+button.del:hover { background: #2a1414; border-color: var(--no); color: #ff8c8c; }
 
 /* ---------------------------------------------------------------- top bar */
 .top {

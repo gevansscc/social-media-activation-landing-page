@@ -360,6 +360,7 @@ Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password
 - Every action has an **Undo** in the pop-up at the bottom.
 - **Select all** plus "Approve selected" or "Reject selected" for bulk actions.
 - **Block this author** rejects everything they've posted and anything they post later.
+- **Delete** removes a post for good: on its card, with the `Delete` key, or **Delete selected**. To clear out a whole tab, **Delete all** (top right of the list, in **Pending**, **Flagged** and **Rejected**) deletes every post in it; with a source or search chosen, only the posts shown. It asks first, and **Undo** works for a few seconds. After 20 seconds the post's text, names and its photo, video or voice files are wiped from the server. Deleted hashtag posts don't come back at the next check. Copies already on a backup stick, or in an afterglow you've already built, stay there.
 - **Screens** (top right) turns red if a wall stops checking in, and shows what every screen is displaying right now.
 - **Leave out of afterglow** (on cards under **On the wall**) keeps a post off the archive site without taking it off the wall (section 9). Cards say **✦ afterglow** if a post will go in, and **show only** if the guest asked for it not to be kept.
 - **Wall is live** (top right) is the panic button. One click hides every post and the wall shows only the title card. Click again to resume.

@@ -336,6 +336,53 @@ class LogoApi(unittest.TestCase):
         self.assertFalse((out_dir / "afterglow" / "assets" / "logo.png").exists())
 
 
+class DeletePosts(unittest.TestCase):
+    def item(self, n, **kw):
+        return dict({"source": "bluesky", "source_id": f"del{n}", "author_name": f"Person {n}", "author_handle": f"p{n}",
+                     "text": f"post {n} #gradshow", "created_at": app.now_iso()}, **kw)
+
+    def test_delete_undo_wipe_and_no_comeback(self):
+        s = app.get_settings()
+        (app.MEDIA_DIR / "delpic.jpg").write_bytes(b"x")
+        (app.MEDIA_DIR / "delpic.gif").write_bytes(b"x")          # a sidecar with the same name goes too
+        app.ingest(self.item(1, source="submit", media_local="delpic.jpg", media_type="image"), s, False)
+        app.ingest(self.item(2), s, False)
+        app.ingest(self.item(3), s, False)
+        with app.DB_LOCK:
+            ids = {r["source_id"]: r["id"] for r in app.DB.execute("SELECT id, source_id FROM posts WHERE source_id LIKE 'del%'")}
+            app.DB.execute("UPDATE posts SET status='approved' WHERE id=?", (ids["del3"],))
+            app.DB.commit()
+        before = app.stats()
+        done = app.delete_posts([ids["del1"], ids["del2"], "nope"])
+        self.assertEqual(sorted(done), sorted([ids["del1"], ids["del2"]]))
+        self.assertEqual(app.stats()["pending"], before["pending"] - 2)
+        self.assertNotIn("deleted", app.stats())
+        # undo puts them back where they were
+        self.assertEqual(app.restore_posts([ids["del2"]]), 1)
+        with app.DB_LOCK:
+            self.assertEqual(app.DB.execute("SELECT status FROM posts WHERE id=?", (ids["del2"],)).fetchone()[0], "pending")
+        # "Delete all" only takes what the tab shows
+        where, args = app.post_filter("pending", "bluesky", "post 2")
+        with app.DB_LOCK:
+            self.assertEqual([r[0] for r in app.DB.execute(f"SELECT id FROM posts WHERE {where}", args)], [ids["del2"]])
+        # wiped: no text, names or files; still deleted when the hashtag check sees it again
+        self.assertEqual(app.purge_deleted(), 0)                     # not yet: it can still be undone
+        self.assertEqual(app.purge_deleted(force=True), 1)
+        with app.DB_LOCK:
+            r = app.DB.execute("SELECT * FROM posts WHERE id=?", (ids["del1"],)).fetchone()
+        self.assertEqual((r["status"], r["text"], r["author_name"], r["media_local"]), ("gone", "", "", None))
+        self.assertFalse((app.MEDIA_DIR / "delpic.jpg").exists())
+        self.assertFalse((app.MEDIA_DIR / "delpic.gif").exists())
+        self.assertFalse(app.ingest(self.item(1, source="submit"), s, False))
+        self.assertEqual(app.restore_posts([ids["del1"]]), 0)       # too late to undo
+        # a deleted post can't be approved by a stale card
+        app.delete_posts([ids["del3"]])
+        with app.DB_LOCK:
+            cur = app.DB.execute("UPDATE posts SET status='approved' WHERE id=? AND status IN ('pending', 'approved', 'rejected')",
+                                 (ids["del3"],))
+        self.assertEqual(cur.rowcount, 0)
+
+
 class SiteUrl(unittest.TestCase):
     def test_afterglow_address_is_made_exact(self):
         t = app.tidy_site_url

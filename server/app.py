@@ -497,6 +497,12 @@ def db_init():
             DB.execute("ALTER TABLE posts ADD COLUMN archive_ok INTEGER")
         if "archive_hide" not in cols:
             DB.execute("ALTER TABLE posts ADD COLUMN archive_hide INTEGER NOT NULL DEFAULT 0")
+        # deleting: status 'deleted' (can still be undone) then 'gone' (text, names and files wiped). The row itself
+        # stays, so the next hashtag check doesn't bring the post back into Pending.
+        if "prev_status" not in cols:
+            DB.execute("ALTER TABLE posts ADD COLUMN prev_status TEXT")
+        if "deleted_ts" not in cols:
+            DB.execute("ALTER TABLE posts ADD COLUMN deleted_ts REAL")
         DB.execute("UPDATE posters SET status='failed', message='The server restarted while getting it ready. Upload it again.' "
                    "WHERE status='processing'")
         DB.commit()
@@ -1546,6 +1552,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_update_post(urllib.parse.unquote(path[len("/api/admin/posts/"):]))
         if key == ("POST", "/api/admin/bulk"):
             return self.api_bulk()
+        if key == ("POST", "/api/admin/delete"):
+            return self.api_delete()
+        if key == ("POST", "/api/admin/restore"):
+            body = self.read_json()
+            n = restore_posts(body.get("ids") or [])
+            return self.send_json({"restored": n, "stats": stats()})
         if key == ("POST", "/api/admin/block"):
             return self.api_block(True)
         if key == ("POST", "/api/admin/unblock"):
@@ -1936,22 +1948,9 @@ class Handler(BaseHTTPRequestHandler):
         q = (qs.get("q") or [""])[0].strip()
         source = (qs.get("source") or [""])[0]
         limit = min(500, int((qs.get("limit") or ["200"])[0]))
-        where, args = [], []
-        if status in ("pending", "approved", "rejected"):
-            where.append("status=?")
-            args.append(status)
-        elif status == "flagged":
-            where.append("flagged=1 AND status='pending'")
-        elif status == "pinned":
-            where.append("pinned=1 AND status='approved'")
-        if source:
-            where.append("source=?")
-            args.append(source)
-        if q:
-            where.append("(text LIKE ? OR author_name LIKE ? OR author_handle LIKE ?)")
-            args += [f"%{q}%"] * 3
+        where, args = post_filter(status, source, q)
         order = "created_at ASC" if status in ("pending", "flagged") else "COALESCE(moderated_at, created_at) DESC"
-        sql = "SELECT * FROM posts" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order} LIMIT ?"
+        sql = f"SELECT * FROM posts WHERE {where} ORDER BY {order} LIMIT ?"
         with DB_LOCK:
             rows = DB.execute(sql, args + [limit]).fetchall()
         return self.send_json({"posts": [admin_post(r) for r in rows], "stats": stats(), "screens": screens_payload()})
@@ -1973,7 +1972,8 @@ class Handler(BaseHTTPRequestHandler):
         if not sets:
             raise ApiError(400, "Nothing to change")
         with DB_LOCK:
-            cur = DB.execute(f"UPDATE posts SET {', '.join(sets)} WHERE id=?", args + [pid])
+            cur = DB.execute(f"UPDATE posts SET {', '.join(sets)} WHERE id=? AND status IN ('pending', 'approved', 'rejected')",
+                             args + [pid])
             DB.commit()
             if not cur.rowcount:
                 raise ApiError(404, "Post not found")
@@ -1989,12 +1989,31 @@ class Handler(BaseHTTPRequestHandler):
         if status not in ("pending", "approved", "rejected") or not ids:
             raise ApiError(400, "Need ids and a status")
         with DB_LOCK:
-            DB.executemany("UPDATE posts SET status=?, moderated_at=?, pinned=CASE WHEN ?='approved' THEN pinned ELSE 0 END WHERE id=?",
+            DB.executemany("UPDATE posts SET status=?, moderated_at=?, pinned=CASE WHEN ?='approved' THEN pinned ELSE 0 END "
+                           "WHERE id=? AND status IN ('pending', 'approved', 'rejected')",
                            [(status, now_iso(), status, i) for i in ids])
             DB.commit()
         if status == "approved":
             check_milestones()
         return self.send_json({"ok": True, "stats": stats()})
+
+    def api_delete(self):
+        """{ids: [...]} deletes those posts; {all: "pending", source?, q?} deletes everything in that tab (only
+        Pending, Flagged and Rejected: the wall's posts go one by one). Undo with /api/admin/restore for 20 s."""
+        body = self.read_json()
+        if body.get("all"):
+            tab = str(body["all"])
+            if tab not in ("pending", "flagged", "rejected"):
+                raise ApiError(400, "Delete all works in Pending, Flagged and Rejected")
+            where, args = post_filter(tab, str(body.get("source") or ""), str(body.get("q") or "").strip())
+            with DB_LOCK:
+                ids = [r["id"] for r in DB.execute(f"SELECT id FROM posts WHERE {where}", args)]
+        else:
+            ids = body.get("ids") or []
+            if not isinstance(ids, list) or not ids:
+                raise ApiError(400, "Choose the posts to delete")
+        done = delete_posts(ids)
+        return self.send_json({"deleted": done, "undo_seconds": DELETE_UNDO_SECONDS, "stats": stats()})
 
     def api_block(self, block):
         body = self.read_json()
@@ -2004,7 +2023,8 @@ class Handler(BaseHTTPRequestHandler):
         with DB_LOCK:
             if block:
                 DB.execute("INSERT OR IGNORE INTO blocked_authors VALUES (?,?,?)", (source, handle, now_iso()))
-                DB.execute("UPDATE posts SET status='rejected', pinned=0, moderated_at=? WHERE source=? AND lower(author_handle)=lower(?)",
+                DB.execute("UPDATE posts SET status='rejected', pinned=0, moderated_at=? WHERE source=? AND lower(author_handle)=lower(?) "
+                           "AND status IN ('pending', 'approved', 'rejected')",
                            (now_iso(), source, handle))
             else:
                 DB.execute("DELETE FROM blocked_authors WHERE source=? AND lower(handle)=lower(?)", (source, handle))
@@ -2179,13 +2199,95 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+# ---------------------------------------------------------------- deleting posts
+
+DELETE_UNDO_SECONDS = 20      # a delete can be undone this long; then the post's text, names and files are wiped
+DELETABLE = ("pending", "approved", "rejected")
+
+
+def post_filter(status, source="", q=""):
+    """The WHERE clause for one admin tab (with its source filter and search): shared by the list and "Delete all"."""
+    where, args = [], []
+    if status in DELETABLE:
+        where.append("status=?")
+        args.append(status)
+    elif status == "flagged":
+        where.append("flagged=1 AND status='pending'")
+    elif status == "pinned":
+        where.append("pinned=1 AND status='approved'")
+    else:
+        where.append("status IN ('pending', 'approved', 'rejected')")
+    if source:
+        where.append("source=?")
+        args.append(source)
+    if q:
+        where.append("(text LIKE ? OR author_name LIKE ? OR author_handle LIKE ?)")
+        args += [f"%{q}%"] * 3
+    return " AND ".join(where), args
+
+
+def delete_posts(ids):
+    """Move posts to 'deleted' (off the wall at once). Returns the ids that were deleted."""
+    ids = [str(i) for i in ids][:5000]
+    now = time.time()
+    with DB_LOCK:
+        done = [r["id"] for r in DB.execute(
+            f"SELECT id FROM posts WHERE status IN ('pending', 'approved', 'rejected') AND id IN ({','.join('?' * len(ids))})",
+            ids).fetchall()] if ids else []
+        DB.executemany("UPDATE posts SET prev_status=status, status='deleted', deleted_ts=?, pinned=0 WHERE id=?",
+                       [(now, i) for i in done])
+        DB.commit()
+    if done:
+        log(f"deleted {len(done)} posts (wiped in {DELETE_UNDO_SECONDS} s unless undone)")
+        t = threading.Timer(DELETE_UNDO_SECONDS + 1, purge_deleted)
+        t.daemon = True
+        t.start()
+    return done
+
+
+def restore_posts(ids):
+    ids = [str(i) for i in ids][:5000]
+    with DB_LOCK:
+        n = DB.executemany("UPDATE posts SET status=COALESCE(prev_status, 'pending'), prev_status=NULL, deleted_ts=NULL "
+                           "WHERE id=? AND status='deleted'", [(i,) for i in ids]).rowcount
+        DB.commit()
+    return n
+
+
+def purge_deleted(force=False):
+    """Wipe deleted posts once they can't be undone: their files, text and names. Only a marker stays."""
+    cutoff = time.time() + 1 if force else time.time() - DELETE_UNDO_SECONDS
+    with DB_LOCK:
+        rows = DB.execute("SELECT id, media_local FROM posts WHERE status='deleted' AND COALESCE(deleted_ts, 0) <= ?",
+                          (cutoff,)).fetchall()
+        if not rows:
+            return 0
+        DB.executemany("UPDATE posts SET status='gone', prev_status=NULL, text='', author_name='', author_handle='', "
+                       "author_avatar=NULL, permalink=NULL, media_url=NULL, media_local=NULL, media_type='none', "
+                       "media_count=0, flag_reason=NULL WHERE id=?", [(r["id"],) for r in rows])
+        DB.commit()
+        files = {r["media_local"] for r in rows if r["media_local"]}
+        still_used = {r["media_local"] for r in DB.execute(
+            f"SELECT media_local FROM posts WHERE media_local IN ({','.join('?' * len(files))})", list(files))} if files else set()
+    removed = 0
+    for name in files - still_used:
+        stem = name.rsplit(".", 1)[0]
+        for f in {name, stem + ".jpg", stem + ".gif"}:
+            p = MEDIA_DIR / f
+            if "/" not in f and p.is_file():
+                p.unlink(missing_ok=True)
+                removed += 1
+    log(f"wiped {len(rows)} deleted posts ({removed} files)")
+    return len(rows)
+
+
 def stats():
     with DB_LOCK:
         rows = DB.execute("SELECT status, COUNT(*) n FROM posts GROUP BY status").fetchall()
         flagged = DB.execute("SELECT COUNT(*) FROM posts WHERE flagged=1 AND status='pending'").fetchone()[0]
         pinned = DB.execute("SELECT COUNT(*) FROM posts WHERE pinned=1 AND status='approved'").fetchone()[0]
     out = {"pending": 0, "approved": 0, "rejected": 0}
-    out.update({r["status"]: r["n"] for r in rows})
+    out.update({r["status"]: r["n"] for r in rows if r["status"] in out})
     out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"],
                videos_processing=VIDEO_JOBS["queued"], takeover=takeover_admin())
     return out
@@ -2362,6 +2464,7 @@ def main():
     args = ap.parse_args()
 
     db_init()
+    purge_deleted(force=True)       # deletes left from before a restart can't be undone any more
     if args.seed_demo:
         seed_demo()
         return

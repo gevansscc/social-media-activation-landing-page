@@ -44,8 +44,10 @@
     <button class="ok" data-bulk="approved">Approve selected</button>
     <button class="no" data-bulk="rejected">Reject selected</button>
     <button class="ghost" data-bulk="pending">Back to pending</button>
+    <button class="del" data-bulk="delete">Delete selected</button>
   </div>
   <div class="spacer"></div>
+  <button class="del" id="deleteAll" hidden title="Delete every post in this tab (with the source and search you've chosen)">Delete all</button>
   <select id="sourceFilter" aria-label="Source">
     <option value="">All sources</option>
     <option value="submit">Shared at the show</option>
@@ -206,6 +208,7 @@
     <dt><kbd>U</kbd></dt><dd>Back to pending</dd>
     <dt><kbd>P</kbd></dt><dd>Pin / unpin (pinned posts come round more often)</dd>
     <dt><kbd>X</kbd></dt><dd>Select for bulk action</dd>
+    <dt><kbd>Delete</kbd></dt><dd>Delete the post (Undo for a few seconds)</dd>
     <dt><kbd>Space</kbd></dt><dd>View large</dd>
     <dt><kbd>O</kbd></dt><dd>Open the original post</dd>
     <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>Switch tab</dd>
