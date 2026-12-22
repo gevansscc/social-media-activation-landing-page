@@ -6,6 +6,7 @@
 #   WALL_SERVER=10.42.0.1 ./kiosk.sh             show the wall served by the server Pi
 #   SOUND=1 ./kiosk.sh                           this screen has speakers: play voice messages and video sound
 #   PAGE=listen ./kiosk.sh                       the headphone listening station instead of the wall
+#   REEL=projector ./kiosk.sh                    also play the projector reel (REEL=posters: the poster reel)
 # setup-display.sh writes these settings to /etc/gradwall-display.env, which is read here.
 [ -f /etc/gradwall-display.env ] && . /etc/gradwall-display.env
 SERVER="${WALL_SERVER:-localhost}"
@@ -14,6 +15,7 @@ urlenc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.ar
 [ -n "${SCREEN_NAME:-}" ] && QUERY="name=$(urlenc "$SCREEN_NAME")"
 [ -n "${LAYOUT:-}" ] && QUERY="${QUERY:+$QUERY&}layout=$LAYOUT"
 [ "${SOUND:-0}" = 1 ] && QUERY="${QUERY:+$QUERY&}sound=1"
+case "${REEL:-}" in projector|posters) QUERY="${QUERY:+$QUERY&}reel=$REEL";; esac
 if [ "${PAGE:-display}" = listen ]; then
   URL="http://$SERVER/listen/"
 else

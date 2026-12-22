@@ -183,10 +183,33 @@ def collect(rows, settings, media_dir, include):
     return items
 
 
-def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=None, logo=None, posters=None):
+def place_reel(items, site, folder, prefix):
+    """Copy a reel's items into the site (folder: "posters" or "screen"). Returns what render_page needs."""
+    out = []
+    for n, pz in enumerate(items or [], 1):
+        src = Path(pz["file"])
+        if not src.is_file():
+            continue
+        (site / folder).mkdir(exist_ok=True)
+        base = f"{prefix}-{n:03d}"
+        kind = pz.get("kind") or "video"
+        ext = src.suffix.lower() if kind == "image" else ".mp4"
+        place(src, site / folder / (base + ext))
+        entry = {"file": f"{folder}/{base}{ext}", "kind": kind, "designer": pz.get("designer") or "",
+                 "title": pz.get("title") or "", "url": pz.get("url") or ""}
+        still = Path(pz["still"]) if pz.get("still") else None
+        if kind == "video" and still and still.is_file():
+            place(still, site / folder / (base + ".jpg"))
+            entry["still"] = f"{folder}/{base}.jpg"
+        out.append(entry)
+    return out
+
+
+def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=None, logo=None, posters=None, screen=None):
     """Write the site into out_dir (replacing what's there). Returns a summary dict.
     logo: the show's logo (a PNG, already checked by the server), shown at the top; None or missing = no logo.
-    posters: the students' motion posters, in reel order: [{file, still, designer, title, url}] (paths to the files)."""
+    posters: the students' motion posters, in reel order: [{file, still, kind, designer, title, url}] (paths to the files).
+    screen: the projector reel's images and videos, the same way."""
     say = progress or (lambda msg: None)
     out_dir = Path(out_dir)
     site = out_dir / "afterglow"
@@ -233,23 +256,10 @@ def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=N
         if n % 25 == 0:
             say(f"Placed {n} of {len(items)} posts")
 
-    reel = []
-    for n, pz in enumerate(posters or [], 1):
-        src = Path(pz["file"])
-        if not src.is_file():
-            continue
-        (site / "posters").mkdir(exist_ok=True)
-        base = f"poster-{n:03d}"
-        place(src, site / "posters" / (base + ".mp4"))
-        entry = {"file": f"posters/{base}.mp4", "designer": pz.get("designer") or "", "title": pz.get("title") or "",
-                 "url": pz.get("url") or ""}
-        still = Path(pz["still"]) if pz.get("still") else None
-        if still and still.is_file():
-            place(still, site / "posters" / (base + ".jpg"))
-            entry["still"] = f"posters/{base}.jpg"
-        reel.append(entry)
-    if reel:
-        say(f"Placed {len(reel)} posters")
+    reel = place_reel(posters, site, "posters", "poster")
+    big = place_reel(screen, site, "screen", "slide")
+    if reel or big:
+        say(f"Placed {len(reel)} posters and {len(big)} from the projector")
 
     for f in FONT_DIR.glob("*"):
         if f.is_file():
@@ -261,10 +271,10 @@ def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=N
         logo_size = image_size(Path(logo))
         if logo_size:
             shutil.copyfile(logo, site / "assets" / "logo.png")
-    (site / "index.html").write_text(render_page(cards, counts, len(people), settings, logo_size, reel), encoding="utf-8")
+    (site / "index.html").write_text(render_page(cards, counts, len(people), settings, logo_size, reel, big), encoding="utf-8")
     (site / "README.txt").write_text(README_TXT, encoding="utf-8")
 
-    summary = {"posts": len(cards), "counts": counts, "people": len(people), "posters": len(reel), "built_at": datetime.now(timezone.utc)
+    summary = {"posts": len(cards), "counts": counts, "people": len(people), "posters": len(reel), "screen": len(big), "built_at": datetime.now(timezone.utc)
                .replace(microsecond=0).isoformat().replace("+00:00", "Z"), "zip": None, "zip_bytes": 0}
     if make_zip:
         say("Packing the zip")
@@ -331,12 +341,15 @@ def render_poster(p):
     link = f' <a href="{esc(p["url"])}" rel="noopener">Portfolio ↗</a>' if p["url"] else ""
     still = f' poster="{p["still"]}"' if p.get("still") else ""
     title = f'<span>{esc(p["title"])}</span>' if p["title"] else ""
-    return (f'<figure class="poster"><video src="{p["file"]}"{still} muted loop playsinline preload="none" '
-            f'aria-label="{esc((p["designer"] + " " + p["title"]).strip()) or "Poster"}"></video>'
-            f'<figcaption><b>{who}</b>{title}{link}</figcaption></figure>')
+    label = esc((p["designer"] + " " + p["title"]).strip()) or "Poster"
+    if p.get("kind") == "image":
+        media = f'<a class="p-img" href="{p["file"]}"><img src="{p["file"]}" alt="{label}" loading="lazy"></a>'
+    else:
+        media = f'<video src="{p["file"]}"{still} muted loop playsinline preload="none" aria-label="{label}"></video>'
+    return f'<figure class="poster">{media}<figcaption><b>{who}</b>{title}{link}</figcaption></figure>'
 
 
-def render_page(cards, counts, people, settings, logo=None, posters=None):
+def render_page(cards, counts, people, settings, logo=None, posters=None, screen=None):
     title = settings.get("title") or "Grad Show"
     tag = re.sub(r"[^A-Za-z0-9_]", "", settings.get("hashtag", ""))
     accent = settings.get("accent") if re.match(r"^#[0-9a-fA-F]{6}$", settings.get("accent") or "") else "#ff5a1f"
@@ -359,6 +372,9 @@ def render_page(cards, counts, people, settings, logo=None, posters=None):
     if posters:
         reel = (f'<section class="posters" aria-labelledby="postersHead"><h2 id="postersHead">The posters</h2>'
                 f'<div class="p-grid">{"".join(render_poster(p) for p in posters)}</div></section>')
+    if screen:
+        reel += (f'<section class="posters screen" aria-labelledby="screenHead"><h2 id="screenHead">On the big screen</h2>'
+                 f'<div class="p-grid">{"".join(render_poster(p) for p in screen)}</div></section>')
     filters = [("all", "Everything", len(cards))] + [(k, lbl, counts[k]) for k, lbl in
                                                      (("photo", "Photos"), ("video", "Videos"), ("voice", "Voice"), ("words", "Words")) if counts[k]]
     fbtns = "".join(f'<button type="button" data-filter="{k}"{" aria-pressed=true" if k == "all" else " aria-pressed=false"}>'
@@ -470,15 +486,20 @@ def main():
     out = Path(a.out) if a.out else data / "afterglow"
     out.mkdir(parents=True, exist_ok=True)
     t = time.time()
-    posters = []
-    if settings.get("afterglow_posters", True) and db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='posters'").fetchone():
-        posters = [{"file": data / "media" / r["file"], "still": data / "media" / r["still"] if r["still"] else None,
-                    "designer": r["designer"], "title": r["title"], "url": r["url"]}
-                   for r in db.execute("SELECT * FROM posters WHERE status='ready' AND enabled=1 AND file IS NOT NULL "
-                                       "ORDER BY position, created_at")]
+    pcols = {c[1] for c in db.execute("PRAGMA table_info(posters)")}
+
+    def reel_items(rk):
+        if "reel" not in pcols:
+            return []
+        return [{"file": data / "media" / r["file"], "still": data / "media" / r["still"] if r["still"] else None,
+                 "kind": r["kind"], "designer": r["designer"], "title": r["title"], "url": r["url"]}
+                for r in db.execute("SELECT * FROM posters WHERE status='ready' AND enabled=1 AND file IS NOT NULL "
+                                    "AND reel=? ORDER BY position, created_at", (rk,))]
+    posters = reel_items("posters") if settings.get("afterglow_posters", True) else []
+    screen = reel_items("projector") if settings.get("afterglow_projector", True) else []
     s = build(rows, settings, data / "media", out, lambda r: app.in_afterglow(r, settings), not a.no_zip, print,
-              data / "branding" / "logo.png", posters)
+              data / "branding" / "logo.png", posters, screen)
+    db.close()
     print(f"{s['posts']} posts in {time.time() - t:.0f} s: {out / 'afterglow'}"
           + (f" and {out / s['zip']} ({s['zip_bytes'] / 1048576:.1f} MB)" if s["zip"] else ""))
 

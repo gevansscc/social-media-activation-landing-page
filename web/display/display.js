@@ -7,8 +7,11 @@
   const screenName = (params.get("name") || "").slice(0, 40);
   // ?sound=1 on screens with speakers: voice messages and video sound play there. Elsewhere the wall is silent.
   const SOUND = params.get("sound") === "1";
-  // ?posters=1 on the poster screens (the BrightSigns): the students' motion posters, between turns of the wall.
-  const POSTERS = params.get("posters") === "1";
+  // A reel between turns of the wall: ?posters=1 on the poster screens (the BrightSigns: the students' motion
+  // posters), ?reel=projector on the projector (1920 x 1080 images and videos, with sound where ?sound=1).
+  const REEL = ["posters", "projector"].includes(params.get("reel")) ? params.get("reel") :
+    params.get("posters") === "1" ? "posters" : "";
+  const POSTERS = !!REEL;
   const fmtTime = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "";
   const shareWhat = () => {
     const k = ["photo"];
@@ -612,13 +615,18 @@
     }
   }
 
-  // ------------------------------------------------------------ the poster reel (?posters=1)
-  // The server plans the reel by its own clock, so every poster screen shows the same poster at the same
-  // moment, and the wall carries on between turns. Two video players: one plays, the other loads the next.
-  const reelBox = $("reel"), slots = Array.from(reelBox.querySelectorAll("video"));
+  // ------------------------------------------------------------ the reels (?posters=1, ?reel=projector)
+  // The server plans the reel by its own clock, so every screen of a reel shows the same item at the same
+  // moment, and the wall carries on between turns. Two players of each kind (video, image): one shows, the
+  // other loads the next.
+  const reelBox = $("reel"), slots = Array.from(reelBox.querySelectorAll(".r-vid"));
+  const isImg = x => x.tagName === "IMG";
   let reelData = null, reelUp = false, reelKey = "", reelTimer = 0, reelShowing = "", reelSlot = null;
   const PRELOAD_MS = 8000;
-  slots.forEach(v => { v.loop = true; v.muted = true; v._src = ""; });
+  slots.forEach(v => { if (!isImg(v)) { v.loop = true; v.muted = true; } v._src = ""; });
+  const pause = v => { if (!isImg(v)) v.pause(); };
+  const ready = v => isImg(v) ? v.complete && v.naturalWidth > 0 : v.readyState >= 2;
+  const broken = v => isImg(v) ? v.complete && !v.naturalWidth && !!v._src : !!v.error;
   // Invisible between posters, but never display:none: a hidden player doesn't get the next poster ready.
   if (POSTERS) reelBox.hidden = false;
 
@@ -633,15 +641,17 @@
   const nextPosterSeg = t => reelData && reelData.segments.find(x => x.kind === "poster" && x.start > t) || null;
   const activeSlot = () => slots.find(v => v.classList.contains("on")) || null;
 
-  function loadSlot(src, keep) {
+  function loadSlot(item, keep) {
+    const src = item.src;
     const had = slots.find(v => v._src === src);
     if (had) return had;
-    const v = slots.find(x => x !== keep) || slots[0];
+    const pool = slots.filter(x => isImg(x) === (item.kind === "image"));
+    const v = pool.find(x => x !== keep && !x.classList.contains("on")) || pool.find(x => x !== keep) || pool[0];
     v.classList.remove("on");
-    v.pause();
+    pause(v);
     v._src = src;
     v.src = src;
-    v.load();
+    if (!isImg(v)) v.load();
     return v;
   }
 
@@ -656,7 +666,7 @@
     const next = nextPosterSeg(now);
     const busyLoading = reelSlot && !reelSlot.classList.contains("on");   // the poster due now is still loading
     if (next && next.start - now < PRELOAD_MS && reelData.posters[next.id] && !busyLoading)
-      loadSlot(reelData.posters[next.id].src, reelSlot || activeSlot());  // ready to start on the dot
+      loadSlot(reelData.posters[next.id], reelSlot || activeSlot());  // ready to start on the dot
     const times = [];
     reelData.segments.forEach(x => { times.push(x.start); if (x.end != null) times.push(x.end); });
     if (next) times.push(next.start - PRELOAD_MS);
@@ -669,21 +679,25 @@
     const key = seg.id + ":" + seg.start;
     if (key === reelKey) return;
     reelKey = key;
-    const v = reelSlot = loadSlot(p.src, activeSlot());
+    const v = reelSlot = loadSlot(p, activeSlot());
     let done = false;
     const go = () => {
       if (done || reelKey !== key) return;
       done = true;
       clearTimeout(wait);
-      if (v.error) { hideReel(true); return; }             // a broken file: the wall instead, until the next poster
-      const late = (serverNow() - seg.start) / 1000;        // joined part-way (a reload, or after a moment): catch up
-      try { v.currentTime = late > 0.4 && v.duration > 0 && isFinite(v.duration) ? late % v.duration : 0; } catch (e) { /* not seekable yet */ }
-      v.play().catch(() => {});
+      if (broken(v)) { hideReel(true); return; }           // a broken file: the wall instead, until the next item
+      if (!isImg(v)) {
+        const late = (serverNow() - seg.start) / 1000;      // joined part-way (a reload, or after a moment): catch up
+        try { v.currentTime = late > 0.4 && v.duration > 0 && isFinite(v.duration) ? late % v.duration : 0; } catch (e) { /* not seekable yet */ }
+        v.muted = !(SOUND && p.audio);                       // the projector's videos keep their sound, on sound screens
+        v.loop = !(SOUND && p.audio);
+        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+      }
       v.classList.add("on");
       slots.forEach(x => {
         if (x === v) return;
         x.classList.remove("on");
-        setTimeout(() => { if (!x.classList.contains("on")) x.pause(); }, 450);
+        setTimeout(() => { if (!x.classList.contains("on")) pause(x); }, 450);
       });
       reelShowing = seg.id;
       credit(p);
@@ -698,8 +712,8 @@
       }
     };
     const wait = setTimeout(go, 3000);                      // don't wait for ever on a slow file
-    if (v.readyState >= 2 || v.error) go();                 // loaded ahead: start on the dot
-    else ["loadeddata", "canplay", "error"].forEach(ev => v.addEventListener(ev, go, { once: true }));
+    if (ready(v) || broken(v)) go();                       // loaded ahead: start on the dot
+    else (isImg(v) ? ["load", "error"] : ["loadeddata", "canplay", "error"]).forEach(ev => v.addEventListener(ev, go, { once: true }));
   }
 
   function hideReel(keepKey) {
@@ -712,7 +726,7 @@
     reelBox.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450 }).finished.then(() => {
       if (reelUp) return;
       reelBox.classList.remove("up");
-      slots.forEach(v => { v.classList.remove("on"); v.pause(); });
+      slots.forEach(v => { v.classList.remove("on"); pause(v); });
     }).catch(() => {});
     if (!moment) {
       if (currentSlide) currentSlide.querySelectorAll("video").forEach(v => v.play().catch(() => {}));
@@ -781,14 +795,14 @@
       const sent = Date.now();
       const headers = {
         "X-Screen-Name": screenName,
-        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : "") + (POSTERS ? ", posters" : ""),
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" : "projector reel") : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
         "X-Screen-Showing": moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || "",
       };
       if (lastTag && lastData) headers["If-None-Match"] = lastTag;
       // We revalidate ourselves rather than through the browser cache: on a 304, Chromium 87
       // (BrightSign) hands back the cached response with its OLD X-Server-Time, and moments start late.
-      const r = await fetch(POSTERS ? "/api/wall?posters=1" : "/api/wall", { cache: "no-store", headers });
+      const r = await fetch(REEL ? "/api/wall?reel=" + REEL : "/api/wall", { cache: "no-store", headers });
       if (r.status !== 304 && !r.ok) throw new Error(r.status);
       // Display Pis have no battery clock; trust the server's time for "5 min ago".
       // X-Server-Time is in milliseconds, so moments start together on every screen (to within the network delay).

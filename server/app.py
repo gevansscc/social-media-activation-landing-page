@@ -86,6 +86,7 @@ DEFAULT_SETTINGS = {
     "afterglow_social": True,   # include approved hashtag posts from the social networks (credited, linked)
     "afterglow_noindex": True,  # ask search engines not to list the afterglow
     "afterglow_posters": True,  # include the poster reel (the students' motion posters, credited)
+    "afterglow_projector": True,  # include the projector reel ("On the big screen")
     "afterglow_note": "Thank you to everyone who came, shared and said something kind. This is what you made.",
     "afterglow_url": "",        # where the afterglow is published: for the QR cards and the afterglow moment
     "afterglow_card_line": "Relive the show: every photo, video and voice message.",
@@ -95,6 +96,8 @@ DEFAULT_SETTINGS = {
     "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     # The poster reel: the students' motion posters on the screens opened with ?posters=1 (the BrightSigns)
     "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True},
+    # The projector reel: 1920 x 1080 images and videos on the screens opened with ?reel=projector
+    "reel_projector": {"on": False, "per_turn": 3, "wall_seconds": 60, "credit": True, "qr": True},
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60, "max_video_mb": 200},
@@ -499,6 +502,13 @@ def db_init():
             DB.execute("ALTER TABLE posts ADD COLUMN archive_hide INTEGER NOT NULL DEFAULT 0")
         # deleting: status 'deleted' (can still be undone) then 'gone' (text, names and files wiped). The row itself
         # stays, so the next hashtag check doesn't bring the post back into Pending.
+        pcols = {c[1] for c in DB.execute("PRAGMA table_info(posters)")}
+        if "reel" not in pcols:          # which reel: posters or projector
+            DB.execute("ALTER TABLE posters ADD COLUMN reel TEXT NOT NULL DEFAULT 'posters'")
+        if "kind" not in pcols:          # video or image
+            DB.execute("ALTER TABLE posters ADD COLUMN kind TEXT NOT NULL DEFAULT 'video'")
+        if "has_audio" not in pcols:
+            DB.execute("ALTER TABLE posters ADD COLUMN has_audio INTEGER NOT NULL DEFAULT 0")
         if "prev_status" not in cols:
             DB.execute("ALTER TABLE posts ADD COLUMN prev_status TEXT")
         if "deleted_ts" not in cols:
@@ -929,30 +939,51 @@ def process_upload(path, item):
         Path(path).unlink(missing_ok=True)
 
 
-# ---------------------------------------------------------------- the poster reel: the students' motion posters
-# Uploaded in the admin page, checked and (if needed) converted so they play smoothly on the BrightSign players,
-# then played by the screens opened with ?posters=1, all together by the server's clock (server/reel.py).
+# ---------------------------------------------------------------- the reels: posters and the projector
+# Two reels, each managed in the admin page and played by its own screens, all together by the server's clock
+# (server/reel.py), with turns of the live wall in between:
+#   posters    the students' motion posters (1080 x 1920, silent) on the screens opened with ?posters=1 (BrightSigns)
+#   projector  1920 x 1080 images and videos (with sound) on the screens opened with ?reel=projector
+# Uploads are checked and, if needed, converted so they play smoothly. Images are shown for a set time.
 
 POSTER_MAX_BYTES = 500 * 1024 * 1024      # keep in step with client_max_body_size for /api/admin/posters/upload
-POSTER_W, POSTER_H = 1080, 1920
 POSTER_MAX_SECONDS = 120
-POSTER_COPY_MAX_BPS = 16_000_000          # H.264 up to 1080x1920 and this heavy plays as it is (no re-encoding)
-POSTER_DEFAULT_SECONDS = 20               # without ffmpeg the length can't be read
-POSTER_DELETE_DELAY = 30                  # a deleted poster's file stays this long, for screens finishing it
+POSTER_DEFAULT_SECONDS = 20               # without ffmpeg a video's length can't be read
+IMAGE_DEFAULT_SECONDS = 10
+POSTER_DELETE_DELAY = 30                  # a deleted item's file stays this long, for screens finishing it
 REEL_LEAD = 7                             # changes reach every screen before they happen (the walls poll every 5 s)
 REEL_LOCK = threading.Lock()
+REELS = {
+    "posters": {"w": 1080, "h": 1920, "ratio": "9:16", "sound": False, "copy_bps": 16_000_000, "maxrate": "12M",
+                "settings": "reel", "state": "reel", "item": "poster", "screens": "poster screens",
+                "title": "Poster reel"},
+    # The projector is often a Pi: a little lighter, so it decodes 1080p smoothly. Sound plays on screens with ?sound=1.
+    "projector": {"w": 1920, "h": 1080, "ratio": "16:9", "sound": True, "copy_bps": 12_000_000, "maxrate": "10M",
+                  "settings": "reel_projector", "state": "reel_projector", "item": "slide", "screens": "projector",
+                  "title": "Projector reel"},
+}
+POSTER_W, POSTER_H = REELS["posters"]["w"], REELS["posters"]["h"]
+
+
+def reel_key(value):
+    rk = str(value or "posters")
+    if rk not in REELS:
+        raise ApiError(400, "Unknown reel")
+    return rk
 
 
 def poster_public(r):
     return {"id": r["id"], "src": "/media/" + r["file"] if r["file"] else None,
-            "still": "/media/" + r["still"] if r["still"] else None,
-            "designer": r["designer"], "title": r["title"], "url": r["url"], "seconds": r["seconds"]}
+            "still": "/media/" + r["still"] if r["still"] else None, "kind": r["kind"] or "video",
+            "audio": bool(r["has_audio"]), "designer": r["designer"], "title": r["title"], "url": r["url"],
+            "seconds": r["seconds"]}
 
 
 def poster_admin(r):
     out = poster_public(r)
     out.update(status=r["status"], message=r["message"], enabled=bool(r["enabled"]), position=r["position"],
-               original_name=r["original_name"] or "", width=r["width"], height=r["height"], created_at=r["created_at"])
+               original_name=r["original_name"] or "", width=r["width"], height=r["height"], created_at=r["created_at"],
+               reel=r["reel"])
     return out
 
 
@@ -970,9 +1001,12 @@ def poster_fps(st):
         return 0.0
 
 
-def process_poster(path, pid):
-    """Background: make a poster play smoothly on the BrightSigns: H.264, at most 1080 x 1920 and 16 Mbps, silent.
-    A file that already fits is only re-wrapped (no quality lost). The upload is always removed."""
+def process_poster(path, pid, rk="posters", kind="video"):
+    """Background: get an upload ready for its reel's screens. The upload is always removed."""
+    if kind == "image":
+        return process_reel_image(path, pid, rk)
+    c = REELS[rk]
+    W, H = c["w"], c["h"]
     path = Path(path)
     name, still = f"poster-{pid}.mp4", f"poster-{pid}.jpg"
     out, tmp = MEDIA_DIR / name, MEDIA_DIR / f"poster-{pid}.part.mp4"
@@ -993,36 +1027,44 @@ def process_poster(path, pid):
         if dur < 0.5:
             raise ValueError("That video is too short to show (under half a second).")
         fps, bps = poster_fps(st), video_bitrate(st, info)
+        audio = next((x for x in info.get("streams", []) if x.get("codec_type") == "audio"), None)
+        keep_sound = bool(c["sound"] and audio)
         notes = []
         copy = (st.get("codec_name") == "h264" and st.get("pix_fmt") in ("yuv420p", "yuvj420p") and rot == 0
-                and 0 < w <= POSTER_W and 0 < h <= POSTER_H and abs(w / h - POSTER_W / POSTER_H) < 0.02
-                and 0 < bps <= POSTER_COPY_MAX_BPS and fps <= 60.5)       # 9:16 already: smaller ones are scaled up by the player
+                and 0 < w <= W and 0 < h <= H and abs(w / h - W / H) < 0.02
+                and 0 < bps <= c["copy_bps"] and fps <= 60.5)       # the right shape already: smaller ones are scaled up
         cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-t", str(POSTER_MAX_SECONDS),
-               "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]
+               "-map", "0:v:0", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]
+        if keep_sound:
+            cmd += ["-map", "0:a:0"] + (["-c:a", "copy"] if audio.get("codec_name") == "aac" and copy else
+                                        ["-af", LOUDNORM + ",aresample=48000", "-c:a", "aac", "-b:a", "192k", "-ac", "2"])
+        else:
+            cmd += ["-an"]
         if copy:
             cmd += ["-c:v", "copy"]
             notes.append("Plays as uploaded.")
         else:
-            W, H = POSTER_W, POSTER_H
             cmd += ["-vf", f"scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
                            f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p",
-                    "-fpsmax", "60", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-maxrate", "12M",
-                    "-bufsize", "24M", "-profile:v", "high", "-level", "4.2"]
+                    "-fpsmax", "60", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-maxrate", c["maxrate"],
+                    "-bufsize", str(int(c["maxrate"][:-1]) * 2) + "M", "-profile:v", "high", "-level", "4.2"]
             why = []
             if st.get("codec_name") != "h264":
                 why.append(f"it was {str(st.get('codec_name') or 'an unknown format').upper()}")
-            if w > POSTER_W or h > POSTER_H:
+            if w > W or h > H:
                 why.append(f"it was {w} × {h}")
-            if bps > POSTER_COPY_MAX_BPS:
+            if bps > c["copy_bps"]:
                 why.append(f"it was {bps / 1e6:.0f} Mbps")
-            notes.append("Converted for the players" + (f" ({', '.join(why)})" if why else "") + ".")
-        if w and h and abs(w / h - POSTER_W / POSTER_H) > 0.02:
-            notes.append("Not 9:16, so it has black bars." if not copy else
-                         "Not 9:16: the screens show it with black bars.")
+            notes.append("Converted for the screens" + (f" ({', '.join(why)})" if why else "") + ".")
+        if w and h and abs(w / h - W / H) > 0.02:
+            notes.append(f"Not {c['ratio']}, so it has black bars." if not copy else
+                         f"Not {c['ratio']}: the screens show it with black bars.")
         if dur > POSTER_MAX_SECONDS + 0.5:
             notes.append(f"Trimmed to {POSTER_MAX_SECONDS // 60} minutes.")
-        if any(x.get("codec_type") == "audio" for x in info.get("streams", [])):
+        if audio and not keep_sound:
             notes.append("Sound left out (the poster screens are silent).")
+        elif keep_sound:
+            notes.append("With sound (on the screens set up with sound).")
         cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
         subprocess.run(cmd, capture_output=True, timeout=3600, check=True, preexec_fn=nice)
         got = ffprobe(str(tmp))
@@ -1030,18 +1072,73 @@ def process_poster(path, pid):
         if seconds < 0.5:
             raise ValueError("The converted video came out empty.")
         gst = video_stream(got) or {}
+        has_audio = any(x.get("codec_type") == "audio" for x in got.get("streams", []))
         subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-y", "-ss", str(min(1.0, seconds / 2)), "-i", str(tmp),
                         "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "4", "-update", "1", str(MEDIA_DIR / still)],
                        capture_output=True, timeout=120, check=True)
         tmp.replace(out)
-        poster_update(pid, status="ready", file=name, still=still, seconds=round(seconds, 3),
+        poster_update(pid, status="ready", file=name, still=still, seconds=round(seconds, 3), has_audio=int(has_audio),
                       width=int(gst.get("width") or w), height=int(gst.get("height") or h), message=" ".join(notes))
-        log(f"poster {pid} ready ({seconds:.1f} s)")
+        log(f"{c['item']} {pid} ready ({seconds:.1f} s)")
     except subprocess.CalledProcessError as e:
         err = (e.stderr or b"").decode(errors="replace").strip()[-200:]
         poster_update(pid, status="failed", message="That video couldn't be read" + (f": {err}" if err else "."))
     except subprocess.TimeoutExpired:
-        poster_update(pid, status="failed", message="Converting it took too long. Export it as H.264 MP4, 1080 × 1920, and try again.")
+        poster_update(pid, status="failed", message=f"Converting it took too long. Export it as H.264 MP4, {W} × {H}, and try again.")
+    except (ValueError, OSError) as e:
+        poster_update(pid, status="failed", message=str(e))
+    finally:
+        path.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+
+
+def process_reel_image(path, pid, rk):
+    """An image for a reel: at most the screen's size, its hidden details (camera, location) removed.
+    PNGs stay PNG (a see-through background shows black); everything else becomes JPEG."""
+    c = REELS[rk]
+    W, H = c["w"], c["h"]
+    path = Path(path)
+    with open(path, "rb") as f:
+        ext = sniff_media(f.read(16))[0]
+    out_ext = "png" if ext == "png" else "jpg"
+    name, still = f"poster-{pid}.{out_ext}", f"poster-{pid}-still.jpg"
+    tmp = MEDIA_DIR / f"poster-{pid}.part.{out_ext}"
+    try:
+        if not video_tools():
+            if ext not in ("jpg", "png"):
+                raise ValueError("Without ffmpeg on the server, only JPEG and PNG images can be used.")
+            size = afterglow.image_size(path) or (0, 0)
+            path.replace(MEDIA_DIR / name)
+            return poster_update(pid, status="ready", file=name, still=name, seconds=IMAGE_DEFAULT_SECONDS,
+                                 width=size[0], height=size[1], message="Shown as uploaded (ffmpeg isn't on the server).")
+        info = ffprobe(str(path))
+        st = video_stream(info) or {}
+        w, h = int(st.get("width") or 0), int(st.get("height") or 0)
+        if not (w and h):
+            raise ValueError("That image couldn't be read.")
+        vf = f"scale='min({W},iw)':'min({H},ih)':force_original_aspect_ratio=decrease"
+        cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path), "-frames:v", "1",
+               "-map_metadata", "-1", "-vf", vf] + (["-q:v", "2"] if out_ext == "jpg" else []) + ["-update", "1", str(tmp)]
+        subprocess.run(cmd, capture_output=True, timeout=300, check=True, preexec_fn=nice)
+        subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-y", "-i", str(tmp), "-frames:v", "1",
+                        "-vf", "scale=360:-2", "-q:v", "4", "-update", "1", str(MEDIA_DIR / still)],
+                       capture_output=True, timeout=120, check=True)
+        gst = video_stream(ffprobe(str(tmp))) or {}
+        tmp.replace(MEDIA_DIR / name)
+        notes = []
+        if w > W or h > H:
+            notes.append(f"Made smaller ({w} × {h} to fit {W} × {H}).")
+        if abs(w / h - W / H) > 0.02:
+            notes.append(f"Not {c['ratio']}: shown with black bars.")
+        elif w < W * 0.75:
+            notes.append(f"Only {w} × {h}: it may look soft on the screen. {W} × {H} is best.")
+        poster_update(pid, status="ready", file=name, still=still, seconds=IMAGE_DEFAULT_SECONDS,
+                      width=int(gst.get("width") or w), height=int(gst.get("height") or h), message=" ".join(notes))
+        log(f"{c['item']} {pid} ready (image)")
+    except subprocess.CalledProcessError:
+        poster_update(pid, status="failed", message="That image couldn't be read. Export it as JPEG or PNG and try again.")
+    except subprocess.TimeoutExpired:
+        poster_update(pid, status="failed", message="That image took too long to get ready. Export it smaller and try again.")
     except (ValueError, OSError) as e:
         poster_update(pid, status="failed", message=str(e))
     finally:
@@ -1050,47 +1147,49 @@ def process_poster(path, pid):
 
 
 def delete_poster_files(names):
-    for n in names:
+    for n in set(names):
         if n:
             (MEDIA_DIR / n).unlink(missing_ok=True)
 
 
-def reel_cycle(settings):
-    r = settings["reel"]
+def reel_cycle(settings, rk="posters"):
+    r = settings[REELS[rk]["settings"]]
     with DB_LOCK:
-        rows = DB.execute("SELECT id, seconds FROM posters WHERE status='ready' AND enabled=1 "
-                          "ORDER BY position, created_at").fetchall()
-    return reel.build_cycle([(x["id"], x["seconds"] or POSTER_DEFAULT_SECONDS) for x in rows],
-                            r.get("per_turn", 3), r.get("wall_seconds", 30))
+        rows = DB.execute("SELECT id, seconds, kind FROM posters WHERE status='ready' AND enabled=1 AND reel=? "
+                          "ORDER BY position, created_at", (rk,)).fetchall()
+    return reel.build_cycle([(x["id"], x["seconds"] or (IMAGE_DEFAULT_SECONDS if x["kind"] == "image" else POSTER_DEFAULT_SECONDS))
+                             for x in rows], r.get("per_turn", 3), r.get("wall_seconds", 30))
 
 
-def reel_state(settings, now=None):
-    """The reel's schedule, brought up to date with the posters and settings (and saved if that changed it)."""
+def reel_state(settings, rk="posters", now=None):
+    """The reel's schedule, brought up to date with its items and settings (and saved if that changed it)."""
     now = time.time() if now is None else now
+    key = REELS[rk]["state"]
     with REEL_LOCK:
-        st = state_get("reel")
-        cycle = reel_cycle(settings)
+        st = state_get(key)
+        cycle = reel_cycle(settings, rk)
         new = reel.start(cycle, now, REEL_LEAD) if not st else reel.reconcile(st, cycle, now, REEL_LEAD)
         new = dict(new, pre=[x for x in new.get("pre") or [] if x["end"] > now])
         if new != st:
-            state_set("reel", new)
+            state_set(key, new)
         return new
 
 
-def reel_change(fn, *args):
+def reel_change(fn, *args, rk="posters"):
     """Skip, show, hold or release: applied to the up-to-date schedule and saved."""
     s = get_settings()
-    if not s["reel"].get("on"):
-        raise ApiError(409, "The poster reel is off. Switch it on first.")
+    c = REELS[rk]
+    if not s[c["settings"]].get("on"):
+        raise ApiError(409, f"The {c['title'].lower()} is off. Switch it on first.")
     if s["paused"]:
-        raise ApiError(409, "The wall is hidden, and the posters with it. Bring it back first.")
-    reel_state(s)
+        raise ApiError(409, "The wall is hidden, and the reels with it. Bring it back first.")
+    reel_state(s, rk)
     with REEL_LOCK:
         try:
-            st = fn(state_get("reel"), *args, time.time(), REEL_LEAD)
+            st = fn(state_get(c["state"]), *args, time.time(), REEL_LEAD)
         except KeyError:
-            raise ApiError(400, "That poster isn't in the reel (is it switched on and ready?)") from None
-        state_set("reel", st)
+            raise ApiError(400, f"That {c['item']} isn't in the reel (is it switched on and ready?)") from None
+        state_set(c["state"], st)
 
 
 def posters_by_id(ids):
@@ -1101,29 +1200,30 @@ def posters_by_id(ids):
     return {r["id"]: r for r in rows}
 
 
-def reel_for_wall(settings):
-    """What the poster screens need: the next couple of minutes of the schedule, and the posters in it."""
-    r = settings["reel"]
+def reel_for_wall(settings, rk="posters"):
+    """What a reel's screens need: the next couple of minutes of the schedule, and the items in it."""
+    r = settings[REELS[rk]["settings"]]
     if not r.get("on") or settings["paused"]:
         return None
-    segs = reel.segments(reel_state(settings), time.time(), horizon=120)
+    segs = reel.segments(reel_state(settings, rk), time.time(), horizon=120)
     if not segs:
         return None
     rows = posters_by_id({x["id"] for x in segs if x["kind"] == "poster"})
     ms = lambda t: None if t is None else int(t * 1000)  # noqa: E731
-    return {"credit": bool(r.get("credit", True)), "qr": bool(r.get("qr")),
+    return {"name": rk, "credit": bool(r.get("credit", True)), "qr": bool(r.get("qr")),
             "segments": [{"kind": x["kind"], "id": x["id"], "start": ms(x["start"]), "end": ms(x["end"])}
                          for x in segs if x["kind"] == "wall" or x["id"] in rows],
             "posters": {pid: poster_public(row) for pid, row in rows.items()}}
 
 
-def reel_admin(settings):
-    r = settings["reel"]
-    out = {"settings": r, "lead": REEL_LEAD, "now": None, "next": [], "hold": None}
+def reel_admin(settings, rk="posters"):
+    c = REELS[rk]
+    r = settings[c["settings"]]
+    out = {"name": rk, "settings": r, "lead": REEL_LEAD, "now": None, "next": [], "hold": None}
     if not r.get("on"):
         return out
     now = time.time()
-    st = reel_state(settings, now)
+    st = reel_state(settings, rk, now)
     segs = reel.segments(st, now, horizon=0, min_count=4)
     rows = posters_by_id({x["id"] for x in segs if x["kind"] == "poster"})
 
@@ -1131,8 +1231,8 @@ def reel_admin(settings):
         if x["kind"] == "wall":
             return {"kind": "wall", "label": "The live wall", "starts_in": round(x["start"] - now), "ends_in": round(x["end"] - now)}
         row = rows.get(x["id"])
-        who = (row["designer"] or row["original_name"] or "A poster") if row else "A poster"
-        return {"kind": "poster", "id": x["id"], "label": who, "starts_in": round(x["start"] - now),
+        who = (row["designer"] or row["title"] or row["original_name"]) if row else ""
+        return {"kind": "poster", "id": x["id"], "label": who or f"A {c['item']}", "starts_in": round(x["start"] - now),
                 "ends_in": None if x["end"] is None else round(x["end"] - now)}
     cur = [x for x in segs if x["start"] <= now]
     out["now"] = label(cur[0]) if cur else None
@@ -1264,6 +1364,14 @@ def tidy_site_url(url):
     return scheme.lower() + host.lower() + path + rest
 
 
+def reel_items_for_afterglow(rk):
+    with DB_LOCK:
+        rows = DB.execute("SELECT * FROM posters WHERE status='ready' AND enabled=1 AND file IS NOT NULL AND reel=? "
+                          "ORDER BY position, created_at", (rk,)).fetchall()
+    return [{"file": MEDIA_DIR / r["file"], "still": MEDIA_DIR / r["still"] if r["still"] else None, "kind": r["kind"],
+             "designer": r["designer"], "title": r["title"], "url": r["url"]} for r in rows]
+
+
 def build_afterglow():
     try:
         settings = get_settings()
@@ -1273,15 +1381,10 @@ def build_afterglow():
 
         def say(msg):
             AFTERGLOW["message"] = msg
-        posters = []
-        if settings.get("afterglow_posters", True):
-            with DB_LOCK:
-                prow = DB.execute("SELECT * FROM posters WHERE status='ready' AND enabled=1 AND file IS NOT NULL "
-                                  "ORDER BY position, created_at").fetchall()
-            posters = [{"file": MEDIA_DIR / r["file"], "still": MEDIA_DIR / r["still"] if r["still"] else None,
-                        "designer": r["designer"], "title": r["title"], "url": r["url"]} for r in prow]
+        posters = reel_items_for_afterglow("posters") if settings.get("afterglow_posters", True) else []
+        screen = reel_items_for_afterglow("projector") if settings.get("afterglow_projector", True) else []
         summary = video_job(afterglow.build, rows, settings, MEDIA_DIR, AFTERGLOW_DIR,
-                            lambda r: in_afterglow(r, settings), True, say, BRAND_DIR / "logo.png", posters)
+                            lambda r: in_afterglow(r, settings), True, say, BRAND_DIR / "logo.png", posters, screen)
         for old in AFTERGLOW_DIR.glob("afterglow-*.zip"):
             if old.name != summary["zip"]:
                 old.unlink(missing_ok=True)
@@ -1614,41 +1717,42 @@ class Handler(BaseHTTPRequestHandler):
             POLL_NOW.set()
             return self.send_json({"ok": True})
         if path.startswith("/api/admin/posters") or path.startswith("/api/admin/reel"):
-            return self.route_posters(method, path)
+            return self.route_posters(method, path, qs)
         raise ApiError(404, "Not found")
 
     # ---- the poster reel (admin)
-    def route_posters(self, method, path):
+    def route_posters(self, method, path, qs):
+        rk = reel_key((qs.get("reel") or ["posters"])[0])        # ?reel=projector; posters without it
         if (method, path) == ("GET", "/api/admin/posters"):
-            return self.send_json(posters_payload())
+            return self.send_json(posters_payload(rk))
         if method != "POST":
             raise ApiError(405, "Method not allowed")
         if path == "/api/admin/posters/upload":
-            return self.api_poster_upload()
+            return self.api_poster_upload(rk)
         if path == "/api/admin/posters/order":
             ids = [str(x) for x in (self.read_json().get("ids") or [])]
             with DB_LOCK:
                 for n, pid in enumerate(ids):
-                    DB.execute("UPDATE posters SET position=? WHERE id=?", (n, pid))
+                    DB.execute("UPDATE posters SET position=? WHERE id=? AND reel=?", (n, pid, rk))
                 DB.commit()
-            return self.send_json(posters_payload())
+            return self.send_json(posters_payload(rk))
         if path == "/api/admin/reel":
-            return self.api_reel_settings()
+            return self.api_reel_settings(rk)
         if path == "/api/admin/reel/skip":
-            reel_change(reel.skip)
+            reel_change(reel.skip, rk=rk)
         elif path == "/api/admin/reel/release":
-            reel_change(reel.release)
+            reel_change(reel.release, rk=rk)
         elif path in ("/api/admin/reel/show", "/api/admin/reel/hold"):
             pid = self.read_json().get("id")
-            reel_change(reel.show if path.endswith("show") else reel.hold, str(pid) if pid else None)
+            reel_change(reel.show if path.endswith("show") else reel.hold, str(pid) if pid else None, rk=rk)
         else:
             m = re.match(r"^/api/admin/posters/([0-9a-f]{12})(/delete)?$", path)
             if not m:
                 raise ApiError(404, "Not found")
-            self.api_poster_edit(m.group(1), bool(m.group(2)))
-        return self.send_json(posters_payload())
+            rk = self.api_poster_edit(m.group(1), bool(m.group(2)))
+        return self.send_json(posters_payload(rk))
 
-    def api_poster_upload(self):
+    def api_poster_upload(self, rk="posters"):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -1673,35 +1777,37 @@ class Handler(BaseHTTPRequestHandler):
                     left -= len(chunk)
             with open(path, "rb") as f:
                 head = f.read(16)
-            if sniff_media(head)[1] != "video":
-                raise ApiError(400, "Choose an MP4 video (or MOV).")
+            kind = sniff_media(head)[1]
+            if kind not in ("video", "image"):
+                raise ApiError(400, "Choose an MP4 video (or MOV), or a JPEG or PNG image.")
         except BaseException:
             path.unlink(missing_ok=True)
             raise
         with DB_LOCK:
-            pos = DB.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM posters").fetchone()[0]
-            DB.execute("INSERT INTO posters (id, position, original_name, status, created_at) VALUES (?, ?, ?, 'processing', ?)",
-                       (pid, pos, original, now_iso()))
+            pos = DB.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM posters WHERE reel=?", (rk,)).fetchone()[0]
+            DB.execute("INSERT INTO posters (id, position, original_name, status, created_at, reel, kind) "
+                       "VALUES (?, ?, ?, 'processing', ?, ?, ?)", (pid, pos, original, now_iso(), rk, kind))
             DB.commit()
-        threading.Thread(target=video_job, args=(process_poster, path, pid), daemon=True).start()
-        return self.send_json(posters_payload(), 202)
+        threading.Thread(target=video_job, args=(process_poster, path, pid, rk, kind), daemon=True).start()
+        return self.send_json(posters_payload(rk), 202)
 
     def api_poster_edit(self, pid, delete):
         with DB_LOCK:
             row = DB.execute("SELECT * FROM posters WHERE id=?", (pid,)).fetchone()
         if not row:
-            raise ApiError(404, "That poster is gone")
+            raise ApiError(404, "That one is gone")
+        rk = row["reel"] if row["reel"] in REELS else "posters"
         if delete:
             if row["status"] == "processing":
                 raise ApiError(409, "It's still being got ready. Delete it once that's done.")
             with DB_LOCK:
                 DB.execute("DELETE FROM posters WHERE id=?", (pid,))
                 DB.commit()
-            reel_state(get_settings())           # off the screens within a few seconds...
+            reel_state(get_settings(), rk)       # off the screens within a few seconds...
             t = threading.Timer(POSTER_DELETE_DELAY, delete_poster_files, args=([row["file"], row["still"]],))
             t.daemon = True                        # ...and its file goes once they've let go of it
             t.start()
-            return
+            return rk
         body = self.read_json()
         fields = {}
         for k, lim in (("designer", 80), ("title", 120)):
@@ -1716,13 +1822,20 @@ class Handler(BaseHTTPRequestHandler):
             fields["url"] = url
         if "enabled" in body:
             fields["enabled"] = 1 if body["enabled"] else 0
+        if "seconds" in body and row["kind"] == "image":      # how long an image stays up
+            try:
+                fields["seconds"] = max(3, min(300, round(float(body["seconds"]), 1)))
+            except (TypeError, ValueError):
+                raise ApiError(400, "Seconds must be a number") from None
         if fields:
             poster_update(pid, **fields)
+        return rk
 
-    def api_reel_settings(self):
+    def api_reel_settings(self, rk="posters"):
         body = self.read_json()
         s = get_settings()
-        r = s["reel"]
+        c = REELS[rk]
+        r = s[c["settings"]]
         was_on = bool(r.get("on"))
         for k in ("on", "credit", "qr"):
             if k in body:
@@ -1732,12 +1845,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     r[k] = max(lo, min(hi, int(body[k])))
                 except (TypeError, ValueError):
-                    raise ApiError(400, "Posters per turn and seconds of the wall must be numbers") from None
+                    raise ApiError(400, "The number per turn and the seconds of the wall must be numbers") from None
         save_settings(s)
-        if r["on"] and not was_on:                 # switched on: every poster screen starts from the first poster
+        if r["on"] and not was_on:                 # switched on: every screen of this reel starts from the first item
             with REEL_LOCK:
-                state_set("reel", reel.start(reel_cycle(s), time.time(), REEL_LEAD))
-        return self.send_json(posters_payload())
+                state_set(c["state"], reel.start(reel_cycle(s, rk), time.time(), REEL_LEAD))
+        return self.send_json(posters_payload(rk))
 
     def api_host_clock(self):
         try:
@@ -1779,8 +1892,9 @@ class Handler(BaseHTTPRequestHandler):
             posts = [public_post(r) for r in rows]
         takeover = None if s["paused"] else takeover_for_wall(current_takeover(s), s)
         out = {"config": cfg, "posts": posts, "total": total, "takeover": takeover}
-        if (qs.get("posters") or [""])[0] == "1":       # a poster screen (?posters=1 on the wall's address)
-            out["reel"] = reel_for_wall(s)
+        rk = (qs.get("reel") or [""])[0] or ("posters" if (qs.get("posters") or [""])[0] == "1" else "")
+        if rk in REELS:          # a reel's screen: ?posters=1 (the BrightSigns) or ?reel=projector on the wall's address
+            out["reel"] = reel_for_wall(s, rk)
         self.record_screen(posts, takeover)
         return self.send_json(out, etag=True)
 
@@ -1795,7 +1909,8 @@ class Handler(BaseHTTPRequestHandler):
             showing = {"author_handle": "", "author_name": "the moment on every screen"}
         if showing_id.startswith("poster:"):
             row = posters_by_id({showing_id[7:]}).get(showing_id[7:])
-            showing = {"author_handle": "", "author_name": "poster: " + ((row["designer"] or row["original_name"]) if row else "?")}
+            item = REELS[row["reel"]]["item"] if row and row["reel"] in REELS else "poster"
+            showing = {"author_handle": "", "author_name": f"{item}: " + ((row["designer"] or row["title"] or row["original_name"]) if row else "?")}
         key = f"{name}|{ip}"
         prev = SCREENS.get(key, {})
         SCREENS[key] = {
@@ -2060,6 +2175,7 @@ class Handler(BaseHTTPRequestHandler):
         if "milestones" in body:
             cur["milestones"] = ", ".join(str(m) for m in parse_milestones(cur["milestones"]))
         for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex", "afterglow_posters",
+                  "afterglow_projector",
                   "milestones_on", "booth_on"):
             if k in body:
                 cur[k] = bool(body[k])
@@ -2293,12 +2409,13 @@ def stats():
     return out
 
 
-def posters_payload():
+def posters_payload(rk="posters"):
     s = get_settings()
     with DB_LOCK:
-        rows = DB.execute("SELECT * FROM posters ORDER BY position, created_at").fetchall()
-    return {"posters": [poster_admin(r) for r in rows], "reel": reel_admin(s), "video_tools": video_tools(),
-            "videos_processing": VIDEO_JOBS["queued"]}
+        rows = DB.execute("SELECT * FROM posters WHERE reel=? ORDER BY position, created_at", (rk,)).fetchall()
+    return {"posters": [poster_admin(r) for r in rows], "reel": reel_admin(s, rk), "video_tools": video_tools(),
+            "videos_processing": VIDEO_JOBS["queued"],
+            "others_on": {k: bool(s[c["settings"]].get("on")) for k, c in REELS.items()}}
 
 
 def admin_settings_payload():

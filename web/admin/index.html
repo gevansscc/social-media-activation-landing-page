@@ -28,6 +28,7 @@
     </button>
     <button class="ghost" id="momentBtn" title="Put one thing on every screen at once">Moment</button>
     <button class="ghost reel-btn" id="postersBtn" title="The students' motion posters on the poster screens"><i></i><span>Posters</span></button>
+    <button class="ghost reel-btn" id="projectorBtn" title="Images and videos on the projector, between turns of the wall"><i></i><span>Projector</span></button>
     <button class="wall-state" id="pauseBtn" title="Hide every post from the wall at once">
       <i></i><span>Wall is live</span>
     </button>
@@ -123,10 +124,8 @@
 
 <dialog id="postersDlg" class="posters-dlg">
   <button class="close" data-close aria-label="Close">×</button>
-  <h2>Poster reel</h2>
-  <p class="hint">The students' motion posters, on the screens opened with <code>?posters=1</code> (the BrightSigns).
-    Every poster screen shows the same poster at the same moment, with turns of the live wall in between. Moments still
-    come first. Changes reach the screens in about 7 seconds.</p>
+  <h2 id="reelTitle">Poster reel</h2>
+  <p class="hint" id="reelIntro"></p>
 
   <div class="reel-now" id="reelNow">
     <div class="reel-now-text"><b id="reelNowText">The reel is off</b><span class="hint" id="reelNextText"></span></div>
@@ -138,22 +137,20 @@
   </div>
 
   <form id="reelForm" class="reel-form">
-    <label class="switch big"><input type="checkbox" name="on"> Play the poster reel</label>
-    <label>Posters per turn <input type="number" name="per_turn" min="1" max="50" class="inline-num"></label>
+    <label class="switch big"><input type="checkbox" name="on"><span id="reelOnLabel"> Play the poster reel</span></label>
+    <label id="reelPerLabel">Posters per turn <input type="number" name="per_turn" min="1" max="50" class="inline-num"></label>
     <label>then the live wall for <input type="number" name="wall_seconds" min="0" max="600" class="inline-num"> seconds
-      <span class="hint">(0: posters only)</span></label>
-    <label class="switch"><input type="checkbox" name="credit"> Designer's name on the poster</label>
-    <label class="switch"><input type="checkbox" name="qr"> Portfolio QR code <span class="hint">(posters with a link)</span></label>
+      <span class="hint">(0: the reel only)</span></label>
+    <label class="switch"><input type="checkbox" name="credit"><span id="reelCreditLabel"> Designer's name on the poster</span></label>
+    <label class="switch"><input type="checkbox" name="qr"> Portfolio QR code <span class="hint">(those with a link)</span></label>
   </form>
 
   <div class="poster-add">
-    <label class="btnlike ok-like" for="posterFiles">Add posters…</label>
-    <input type="file" id="posterFiles" multiple accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" hidden>
+    <label class="btnlike ok-like" for="posterFiles" id="posterAddLabel">Add posters…</label>
+    <input type="file" id="posterFiles" multiple accept="video/mp4,video/quicktime,.mp4,.mov,.m4v,image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
     <span class="status" id="posterUpStatus"></span>
   </div>
-  <p class="hint">MP4 exports. Best: H.264, 1080 × 1920, 8–12 Mbps, no sound: those play exactly as exported. Anything else
-    (H.265/HEVC, ProRes, 4K, very high bit rates, landscape) is converted, which takes a minute or two each.
-    Drag the rows to change the order.</p>
+  <p class="hint" id="reelFormats"></p>
   <p class="status" id="reelSummary"></p>
   <ol class="poster-list" id="posterList"></ol>
 </dialog>
@@ -347,6 +344,7 @@
       <label class="switch"><input type="checkbox" name="afterglow_social"> Include hashtag posts from Instagram, Bluesky and Mastodon</label>
       <p class="hint">They're credited and link to the original post. They're public already, but they belong to the people who made them.</p>
       <label class="switch"><input type="checkbox" name="afterglow_posters"> Include the poster reel</label>
+      <label class="switch"><input type="checkbox" name="afterglow_projector"> Include the projector reel</label>
       <p class="hint">The students' motion posters (those switched on in <b>Posters</b>), each with its designer's name,
         title and portfolio link, at the top of the afterglow.</p>
       <label class="switch"><input type="checkbox" name="afterglow_noindex"> Ask search engines not to list it</label>

@@ -5,16 +5,19 @@
 #   sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-passphrase' --name "Projector"
 #   sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password '...' --name "Vertical 1" --layout portrait
 #   sudo ./deploy/setup-display.sh --wired --name "Projector"          cabled to the show's switch, no Wi-Fi
+#   sudo ./deploy/setup-display.sh --wired --name "Projector" --sound --reel projector   with the projector reel
 #
 # Options: --wired            use the Ethernet port (add --ssid/--password too for Wi-Fi as a backup if the cable fails)
 #          --server 10.42.0.1 (default)   --layout landscape|portrait (default: follow the screen)
 #          --sound            this screen has speakers: play voice messages and video sound here
+#          --reel projector   also play the projector reel (images and videos from the admin page's Projector)
+#          --reel posters     also play the poster reel (portrait screens)
 #          --page listen      run the headphone listening station instead of the wall (touchscreen or mouse)
 #          --user pi (desktop user that runs the browser; default: whoever ran sudo)
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Please run with sudo."; exit 1; }
 SRC="$(cd "$(dirname "$0")" && pwd)"
-SSID=""; PASS=""; WIRED=0; NAME="$(hostname)"; LAYOUT=""; SERVER="10.42.0.1"; DUSER="${SUDO_USER:-pi}"; SOUND=0; PAGE="display"
+SSID=""; PASS=""; WIRED=0; NAME="$(hostname)"; LAYOUT=""; SERVER="10.42.0.1"; DUSER="${SUDO_USER:-pi}"; SOUND=0; PAGE="display"; REEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --wired) WIRED=1; shift;;
@@ -26,12 +29,14 @@ while [ $# -gt 0 ]; do
     --user) DUSER="$2"; shift 2;;
     --sound) SOUND=1; shift;;
     --page) PAGE="$2"; shift 2;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0;;
+    --reel) REEL="$2"; shift 2;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0;;
     *) echo "Unknown option: $1"; exit 1;;
   esac
 done
 [ -n "$SSID" ] || [ "$WIRED" = 1 ] || { echo "Need --ssid (the staff Wi-Fi name), or --wired for a screen on a cable"; exit 1; }
 case "$PAGE" in display|listen) ;; *) echo "--page is display (the wall) or listen (listening station)"; exit 1;; esac
+case "$REEL" in ""|projector|posters) ;; *) echo "--reel is projector or posters"; exit 1;; esac
 HOME_DIR="$(getent passwd "$DUSER" | cut -d: -f6)"
 [ -n "$HOME_DIR" ] || { echo "No user $DUSER. Use --user <desktop user>"; exit 1; }
 
@@ -71,6 +76,7 @@ echo "==> Saving display settings to /etc/gradwall-display.env"
   printf 'LAYOUT=%q\n' "$LAYOUT"
   printf 'SOUND=%q\n' "$SOUND"
   printf 'PAGE=%q\n' "$PAGE"
+  printf 'REEL=%q\n' "$REEL"
 } > /etc/gradwall-display.env
 install -m 755 "$SRC/kiosk.sh" /usr/local/bin/gradwall-kiosk
 

@@ -108,7 +108,9 @@ main { padding: clamp(20px, 3vw, 40px) var(--pad) 80px; columns: 4 300px; column
 .posters h2 { margin: 0 0 clamp(16px, 2vw, 26px); font: 500 14px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
 .p-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46vw, 210px), 1fr)); gap: clamp(12px, 1.6vw, 22px); }
 .poster { margin: 0; min-width: 0; }
-.poster video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: contain; background: #000; border-radius: 6px; cursor: pointer; }
+.poster video, .poster img { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: contain; background: #000; border-radius: 6px; cursor: pointer; }
+.posters.screen .p-grid { grid-template-columns: repeat(auto-fill, minmax(min(88vw, 380px), 1fr)); }
+.posters.screen video, .posters.screen img { aspect-ratio: 16 / 9; }
 .poster figcaption { margin-top: 10px; display: flex; flex-direction: column; gap: 3px; font-size: 15px; line-height: 1.25; }
 .poster figcaption b { font-weight: 800; font-stretch: 75%; font-size: 19px; text-transform: uppercase; letter-spacing: .01em; }
 .poster figcaption span { color: #cfcbc4; }

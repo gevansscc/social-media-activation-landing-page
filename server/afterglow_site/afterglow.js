@@ -38,6 +38,7 @@
     posterVids.forEach(function (v) {
       v.addEventListener("click", function () {
         var fs = v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen;
+        v.muted = false; v.controls = true;           // full screen with sound (the projector's videos have it)
         v.play().catch(function () {});
         if (fs) { try { var r = fs.call(v); if (r && r.catch) r.catch(function () {}); } catch (err) { /* fine where it is */ } }
       });

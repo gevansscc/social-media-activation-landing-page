@@ -242,6 +242,14 @@ Each screen's settings are in `/etc/gradwall-display.env` if you need to change 
 sudo ./deploy/setup-display.sh --ssid GradShow-Wall --password 'long-show-passphrase' --name "Projector" --sound
 ```
 
+**Projector reel.** `--reel projector` makes the projector also play the images and videos you add under **Projector** in the admin page (section 5, **The projector reel**), between turns of the wall:
+
+```bash
+sudo ./deploy/setup-display.sh --wired --name "Projector" --sound --reel projector
+```
+
+Already set up? Add the line `REEL=projector` to `/etc/gradwall-display.env` on the projector Pi and reboot it, or run `setup-display.sh` again with `--reel projector`.
+
 **Listening station.** `--page listen` makes a screen open the listening station instead of the wall: a touch screen (or a screen with a mouse) and headphones in a quiet corner, where guests tap a voice message to hear it.
 
 ```bash
@@ -406,6 +414,25 @@ Every change reaches the screens about **7 seconds later**, all together, and ne
 **Before the show, test one real poster on one player.** The files played on the BrightSigns before, but through the player's own video player; here the web page plays them (HWZ off, see section 3, B2), which uses the player's hardware differently. Watch a whole round on the screen: the poster should be smooth and the switch to the wall clean. If a poster stutters, re-export it at 8 Mbps (or let GradWall convert it: upload a ProRes or HEVC master).
 
 The posters are also in the afterglow (section 9), each with its designer's name, title and link, unless you untick **Include the poster reel** in **Settings › Afterglow**.
+
+### The projector reel: 1920 × 1080 images and videos
+
+The projector has a reel of its own, managed the same way: click **Projector** (top right) instead of **Posters**. Use it for anything landscape: showreels, title cards, sponsor thanks, the run of show, student slides.
+
+**Set up the projector:** its wall address needs `reel=projector` (`setup-display.sh --reel projector`, section 3, B; or add `&reel=projector` to the address of any screen that should play it). Screens without it carry on as before, and the poster screens keep the poster reel.
+
+**Add images and videos:** **Add images or videos…**, several at once.
+
+- **Images:** JPEG or PNG, 1920 × 1080 is best. Larger ones are made smaller, and hidden details (camera, location) are removed. A PNG keeps its see-through parts, which show black. Each image stays up **10 seconds**: change it in the **on screen for … s** box on its row (3 to 300).
+- **Videos:** MP4, best as H.264, 1920 × 1080, up to 10 Mbps. Those play exactly as exported. Anything else (HEVC, ProRes, 4K, a higher bit rate, another shape) is converted, a minute or two each on a Mac mini. Each plays once through per turn, up to 2 minutes.
+- **Sound:** videos keep their sound, evened out to the same loudness as the guests' videos when they're converted. It plays on the projector if it was set up with `--sound` (`&sound=1`), and the row shows **♪ sound**. A screen without sound plays them silently.
+- **Name, title and portfolio link** on each row work as for the posters: **Name on the slide** and **Portfolio QR code** show them on screen.
+
+Everything else is as for the posters: **Slides per turn** and **the live wall for … seconds** set the mix; drag to reorder; **Show next**, **Hold**, **Skip**; changes reach the projector about 7 seconds later; moments come first. The two reels are separate: switching one on, holding or reordering doesn't touch the other.
+
+**Before the show,** play one of each kind (a video with sound, an image) on the real projector and its Pi. A Raspberry Pi 4 or 5 plays 1080p H.264 well; an older Pi may stutter, and then converting the video to a lower bit rate (export it at 6 Mbps) helps.
+
+The projector reel's images and videos go into the afterglow as **On the big screen**, credited like the posters, unless you untick **Include the projector reel** in **Settings › Afterglow**.
 
 ## 6. Where posts come from
 
@@ -601,6 +628,7 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | Guests can't record a voice message | Check **Allow voice messages** in Settings. Some phones' browsers can't open the recorder: use **choose a recording you already have**. |
 | The wall is blank or broken on a BrightSign | Update the player to the latest BrightSign OS 9. Open the URL on a laptop on the same Wi-Fi to rule out the network. Turn on local storage in the HTML5 state. |
 | A BrightSign doesn't play the posters | Its URL needs `&posters=1`, and **Play the poster reel** must be on (**Posters**). A poster in red in the list couldn't be used: the row says why. Under **Screens** the player shows `poster:…` while one is on. |
+| The projector doesn't play its reel, or plays it silently | Its address needs `reel=projector` (`REEL=projector` in `/etc/gradwall-display.env`), and **Play the projector reel** must be on (**Projector**). For sound, it also needs `--sound`, and the row needs **♪ sound** (the video had sound). Under **Screens** it shows `slide:…` while one is on. |
 | A poster upload stops with "too big" or a 413 error | Each poster can be up to 500 MB. On a shared machine or an older install, get the latest GradWall and run its setup again (the web server's upload limit for posters came with the poster reel). |
 | The Surface Hub has no **Leave a message** button | Open `https://gradshow.internal/listen/?booth=1` (with `https` and `?booth=1`). The yellow bar on the page says why: HTTPS missing, the booth or voice messages switched off in Settings, ffmpeg not installed, or the Hub isn't on the staff network. Testing on a laptop: open `http://localhost:8787/listen/?booth=1` (localhost, not the IP address). |
 | The booth says it can't use the microphone | IT needs to allow it (Edge policy *AudioCaptureAllowedUrls*), and Teams may be holding the microphone. Test before the show; the listening station works without the booth. |

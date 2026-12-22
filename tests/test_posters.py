@@ -214,5 +214,74 @@ class PosterApi(unittest.TestCase):
         self.call("/api/admin/reel", {"on": False})
 
 
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class ProjectorApi(PosterApi):
+    """The projector reel: 1920 x 1080 images and videos (with sound), kept apart from the posters."""
+    def test_the_whole_reel(self):                        # (the posters' own test runs in PosterApi)
+        pass
+
+    def upload_to(self, rk, name, data):
+        return self.call(f"/api/admin/posters/upload?reel={rk}", data,
+                         {"X-GradWall-Upload": "1", "X-File-Name": name, "Content-Type": "application/octet-stream"})
+
+    def test_projector(self):
+        tmp = self.tmp
+        make_video(tmp / "land.mp4", "1920x1080", 2, audio=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=3840x2160", "-frames:v", "1",
+                        "-metadata", "comment=secret place", str(tmp / "big.jpg")], check=True, capture_output=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:size=1920x1080", "-frames:v", "1",
+                        str(tmp / "card.png")], check=True, capture_output=True)
+        before = len(self.call("/api/admin/posters")[1]["posters"])
+        self.assertEqual(self.upload_to("nope", "x.mp4", b"x")[0], 400)
+        for f in ("land.mp4", "big.jpg", "card.png"):
+            self.assertEqual(self.upload_to("projector", f, (tmp / f).read_bytes())[0], 202, f)
+        for _ in range(240):
+            d = self.call("/api/admin/posters?reel=projector")[1]
+            if not any(p["status"] == "processing" for p in d["posters"]):
+                break
+            time.sleep(0.25)
+        v, big, card = d["posters"]
+        self.assertEqual((v["kind"], v["status"], v["audio"], v["width"], v["height"]), ("video", "ready", True, 1920, 1080))
+        self.assertIn("With sound", v["message"])
+        self.assertEqual((big["kind"], big["status"], big["width"], big["height"], big["seconds"]), ("image", "ready", 1920, 1080, 10))
+        self.assertTrue(big["src"].endswith(".jpg") and card["src"].endswith(".png"))
+        self.assertNotIn(b"secret place", (app.MEDIA_DIR / big["src"].rsplit("/", 1)[1]).read_bytes())
+        self.assertEqual(len(self.call("/api/admin/posters")[1]["posters"]), before)          # the posters are apart
+
+        # an image's time on screen; a video's can't be changed
+        d = self.call(f"/api/admin/posters/{big['id']}?reel=projector", {"seconds": 6})[1]
+        self.assertEqual(d["posters"][1]["seconds"], 6)
+        self.call(f"/api/admin/posters/{v['id']}?reel=projector", {"seconds": 99})
+        self.assertAlmostEqual(self.call("/api/admin/posters?reel=projector")[1]["posters"][0]["seconds"], 2, delta=0.2)
+
+        # on: only the projector's screens get it, the poster screens stay off
+        d = self.call("/api/admin/reel?reel=projector", {"on": True, "per_turn": 3, "wall_seconds": 0})[1]
+        self.assertTrue(d["reel"]["settings"]["on"])
+        self.assertEqual(d["reel"]["name"], "projector")
+        self.assertFalse(d["others_on"]["posters"])
+        w = self.call("/api/wall?reel=projector")[1]["reel"]
+        self.assertEqual(w["name"], "projector")
+        self.assertEqual([s["id"] for s in w["segments"][:3]], [v["id"], big["id"], card["id"]])
+        self.assertEqual(round((w["segments"][1]["end"] - w["segments"][1]["start"]) / 1000), 6)
+        self.assertTrue(w["posters"][v["id"]]["audio"])
+        self.assertEqual(w["posters"][big["id"]]["kind"], "image")
+        self.assertIsNone(self.call("/api/wall?posters=1")[1]["reel"])
+        self.assertNotIn("reel", self.call("/api/wall")[1])
+        self.assertEqual(self.call("/api/admin/reel/show?reel=projector", {"id": card["id"]})[0], 200)
+        self.assertEqual(self.call("/api/admin/reel/show", {"id": card["id"]})[0], 409)        # the poster reel is off
+
+        # the afterglow: "On the big screen"
+        import afterglow
+        out = Path(tempfile.mkdtemp())
+        sumry = afterglow.build([], app.get_settings(), app.MEDIA_DIR, out, lambda r: True, False, None, None, [],
+                                app.reel_items_for_afterglow("projector"))
+        page = (out / "afterglow" / "index.html").read_text()
+        self.assertEqual(sumry["screen"], 3)
+        self.assertIn("On the big screen", page)
+        self.assertIn('<img src="screen/slide-002.jpg"', page)
+        self.assertIn('<video src="screen/slide-001.mp4"', page)
+        self.call("/api/admin/reel?reel=projector", {"on": False})
+
+
 if __name__ == "__main__":
     unittest.main()
