@@ -541,6 +541,21 @@ It's a plain folder of files with no server code, so you can put it on any web h
 3. Click **Preview ↗** to check it, then **Download .zip**.
 4. Unzip it and upload the `afterglow` folder to your web host, with `index.html` at the top. For GitHub Pages, put the folder's contents in a repository and turn on Pages in its settings; for Netlify, drag the folder onto app.netlify.com/drop.
 
+### Publishing it in a folder of your own site (SCCGRD.com/gradshow/2026)
+
+The afterglow works in a folder of an existing site: every link inside it is relative, so it doesn't mind where it lives.
+
+1. **Before the show,** type the address in **Settings › Afterglow › Afterglow web address**: `sccgrd.com/gradshow/2026` is enough. It's saved as `https://sccgrd.com/gradshow/2026/` (with `https://` and the closing slash). The QR cards, the afterglow moment and the page's own link details use it, so settle the address before you print the cards. It needn't be online yet.
+2. **After the show,** build it and download the zip (above). Upload what's **inside** the `afterglow` folder into `gradshow/2026/` on the site, so the page is at `gradshow/2026/index.html` with `assets/`, `media/` and `posters/` beside it. Keep the folder names lower case: on most web hosts `GradShow` and `gradshow` are different folders.
+3. **How you upload depends on what runs the site:**
+   - **Ordinary web hosting** (cPanel, Plesk, a school web server; also a WordPress site on such hosting): the host's **File Manager**, or SFTP (FileZilla, Cyberduck), into the site's public folder (often `public_html`). Not through WordPress's Media Library: WordPress leaves real folders like this one alone.
+   - **A site builder** (Squarespace, Wix, Webflow, Adobe Portfolio): these can't hold a folder of files. Put the afterglow on GitHub Pages or Netlify (step 4 above), then add a redirect in the builder's settings from `/gradshow/2026` to it. The printed QR codes keep working, because they point at sccgrd.com.
+   - Check the host's upload size limit: the videos and posters make the zip large (the status line after building says how large).
+4. **Check it on a phone,** over mobile data: `sccgrd.com/gradshow/2026` (without the slash, as people will type it) and a scan of a QR card. The page adds a missing slash itself, so it loads with its styles and media either way.
+5. **Search engines:** the page asks not to be listed unless you untick **Ask search engines not to list it** before building.
+
+Next year, build into `gradshow/2027/`: each year's page and QR codes stay where they are.
+
 ### Telling people about it: QR cards and the afterglow moment
 
 Before the show, decide where the afterglow will live and put its address in **Settings › Afterglow › Afterglow web address** (for example `https://yourschool.edu/gradshow2026/`). It doesn't need to be online yet: the codes just need to point to the right place by the time people scan them.

@@ -336,6 +336,18 @@ class LogoApi(unittest.TestCase):
         self.assertFalse((out_dir / "afterglow" / "assets" / "logo.png").exists())
 
 
+class SiteUrl(unittest.TestCase):
+    def test_afterglow_address_is_made_exact(self):
+        t = app.tidy_site_url
+        self.assertEqual(t("SCCGRD.com/gradshow/2026"), "https://sccgrd.com/gradshow/2026/")
+        self.assertEqual(t(" https://SCCGRD.com/gradshow/2026 "), "https://sccgrd.com/gradshow/2026/")
+        self.assertEqual(t("https://sccgrd.com/gradshow/2026/"), "https://sccgrd.com/gradshow/2026/")
+        self.assertEqual(t("sccgrd.com"), "https://sccgrd.com/")
+        self.assertEqual(t("https://example.com/show/index.html"), "https://example.com/show/index.html")
+        self.assertEqual(t("http://example.com/Show/2026?x=1"), "http://example.com/Show/2026/?x=1")   # path case kept
+        self.assertEqual(t(""), "")
+
+
 class BoothWhy(unittest.TestCase):
     def test_says_why_the_booth_is_closed(self):
         s = json.loads(json.dumps(app.DEFAULT_SETTINGS))

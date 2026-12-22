@@ -364,6 +364,9 @@ def render_page(cards, counts, people, settings, logo=None, posters=None):
     fbtns = "".join(f'<button type="button" data-filter="{k}"{" aria-pressed=true" if k == "all" else " aria-pressed=false"}>'
                     f'{lbl} <span>{n}</span></button>' for k, lbl, n in filters)
     robots = '<meta name="robots" content="noindex, nofollow">' if settings.get("afterglow_noindex", True) else ""
+    home = settings.get("afterglow_url") or ""
+    if re.match(r"^https?://[^\s<>\"]+$", home):
+        robots += f'\n<link rel="canonical" href="{esc(home)}">\n<meta property="og:url" content="{esc(home)}">'
     desc = esc(f"#{tag} · {title}" + (f" · {when}" if when else ""))
     body = "".join(render_card(c) for c in cards) or '<p class="empty">Nothing here yet.</p>'
     social_note = ("Posts from Instagram, Bluesky and Mastodon belong to the people who made them and link to the originals. "
@@ -379,6 +382,9 @@ def render_page(cards, counts, people, settings, logo=None, posters=None):
 <meta property="og:description" content="{esc(note) or desc}">
 {robots}
 <title>#{esc(tag)} · {esc(title)} · Afterglow</title>
+<script>/* Opened as ".../2026" without the closing slash, some hosts serve this page but its files would load from the
+folder above: add the slash. (Not when it's opened from a folder on a computer.) */
+if (/^https?:$/.test(location.protocol) && !/\\/$|\\.html?$/i.test(location.pathname)) location.replace(location.pathname + "/" + location.search + location.hash);</script>
 <link rel="stylesheet" href="assets/afterglow.css">
 <style>:root {{ --accent: {accent}; --on-accent: {on_accent(accent)}; }}</style>
 </head>

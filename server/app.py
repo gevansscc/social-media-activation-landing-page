@@ -1238,6 +1238,26 @@ def afterglow_status():
     return st
 
 
+def tidy_site_url(url):
+    """The afterglow's address as typed ("SCCGRD.com/gradshow/2026") made exact ("https://sccgrd.com/gradshow/2026/").
+    The closing slash matters: the afterglow's files are linked relative to its folder."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
+        url = "https://" + url.lstrip("/")
+    m = re.match(r"^(https?://)([^/?#\s]+)([^?#\s]*)(.*)$", url, re.I)
+    if not m:
+        return url
+    scheme, host, path, rest = m.groups()
+    last = path.rsplit("/", 1)[-1]
+    if not path:
+        path = "/"
+    elif not path.endswith("/") and "." not in last:
+        path += "/"
+    return scheme.lower() + host.lower() + path + rest
+
+
 def build_afterglow():
     try:
         settings = get_settings()
@@ -2014,9 +2034,9 @@ class Handler(BaseHTTPRequestHandler):
         for k, lo, hi in (("rotate_seconds", 3, 120), ("poll_seconds", 15, 3600)):
             if k in body:
                 cur[k] = max(lo, min(hi, int(body[k])))
-        cur["afterglow_url"] = cur["afterglow_url"].strip()
+        cur["afterglow_url"] = tidy_site_url(cur["afterglow_url"])
         if cur["afterglow_url"] and not re.match(r"^https?://[^\s<>\"]+$", cur["afterglow_url"]):
-            raise ApiError(400, "The afterglow address must start with https:// (or http://)")
+            raise ApiError(400, "That afterglow address doesn't look right. Example: https://example.com/gradshow/2026/")
         if "milestones" in body:
             cur["milestones"] = ", ".join(str(m) for m in parse_milestones(cur["milestones"]))
         for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex", "afterglow_posters",
