@@ -22,7 +22,11 @@ setpriv --reuid=gradwall --regid=gradwall --init-groups --inh-caps=-all \
 APP=$!
 nginx -g 'daemon off;' &
 NGINX=$!
-echo "GradWall started (upload site answers as http://$DOMAIN on the upload network)."
+if [ "${GRADWALL_HOME_ONLY:-0}" = 1 ]; then
+  echo "GradWall started (home test only: http://<this machine>:${GRADWALL_HOME_PORT:-8090}/)."
+else
+  echo "GradWall started (upload site answers as http://$DOMAIN on the upload network)."
+fi
 
 stop() { kill -TERM "$APP" "$NGINX" 2>/dev/null || true; }
 trap 'stop; wait; exit 0' TERM INT

@@ -292,9 +292,14 @@ if [ ! -f /etc/gradwall.env ] || ! grep -q '^GRADWALL_ADMIN_PASSWORD=.' /etc/gra
   ( umask 077; printf 'GRADWALL_ADMIN_PASSWORD=%s\n' "$PW" > /etc/gradwall.env )
 fi
 # Answer only on the show network (+ the home test port), so other services keep ports 80/443/8080.
-sed -i '/^GRADWALL_\(LISTEN\|GUEST_LISTEN\|HOME_PORT\)=/d' /etc/gradwall.env
-{ echo "GRADWALL_LISTEN=10.42.0.1"; echo "GRADWALL_GUEST_LISTEN=10.43.0.1"
-  [ "$HOME_PORT" != 0 ] && echo "GRADWALL_HOME_PORT=$HOME_PORT"; } >> /etc/gradwall.env
+# (--home-only: just the test port, so nothing else on this machine has to give up 80 or 8080.)
+sed -i '/^GRADWALL_\(LISTEN\|GUEST_LISTEN\|HOME_PORT\|HOME_ONLY\)=/d' /etc/gradwall.env
+if [ "$HOME_ONLY" = 1 ]; then
+  { echo "GRADWALL_HOME_ONLY=1"; echo "GRADWALL_HOME_PORT=$HOME_PORT"; } >> /etc/gradwall.env
+else
+  { echo "GRADWALL_LISTEN=10.42.0.1"; echo "GRADWALL_GUEST_LISTEN=10.43.0.1"
+    [ "$HOME_PORT" != 0 ] && echo "GRADWALL_HOME_PORT=$HOME_PORT"; } >> /etc/gradwall.env
+fi
 
 echo "==> Building and starting the GradWall container (the first build takes a few minutes)"
 (cd "$DEST" && docker compose up -d --build --remove-orphans)

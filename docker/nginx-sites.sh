@@ -8,6 +8,7 @@
 #   GRADWALL_LISTEN=10.42.0.1         main site (walls, admin) only on the show's staff network
 #   GRADWALL_GUEST_LISTEN=10.43.0.1   upload-only site only on the upload network
 #   GRADWALL_HOME_PORT=8090           also the main site on this port on every address, to try it at home
+#   GRADWALL_HOME_ONLY=1              only that test port (no show network yet): nothing on 80/443/8080
 #   GRADWALL_PORT=8787                the backend's port on 127.0.0.1
 set -euo pipefail
 OUT="${GRADWALL_NGINX_OUT:-/run/gradwall-nginx}"
@@ -17,6 +18,7 @@ DOMAIN="${GRADWALL_DOMAIN:-gradshow.internal}"
 STAFF="${GRADWALL_LISTEN:-}"
 GUEST="${GRADWALL_GUEST_LISTEN:-}"
 HOME_PORT="${GRADWALL_HOME_PORT:-}"
+HOME_ONLY="${GRADWALL_HOME_ONLY:-0}"
 BACKEND="${GRADWALL_PORT:-8787}"
 HEALTH_PORT=8786          # loopback only: Docker's health check, whatever the other settings
 
@@ -29,6 +31,17 @@ ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 
 mkdir -p "$OUT/tls"
 rm -f "$OUT"/*.conf "$OUT"/tls/*.conf
+
+if [ "$HOME_ONLY" = 1 ]; then   # trying it at home: the main site on the test port only, no upload site, no HTTPS
+  [ -n "$HOME_PORT" ] || { echo "GRADWALL_HOME_ONLY=1 needs GRADWALL_HOME_PORT"; exit 1; }
+  sed -E \
+    -e "s|^    listen 80 default_server;|    listen $HOME_PORT default_server;\n    listen 127.0.0.1:$HEALTH_PORT;|" \
+    -e "s|include /etc/gradwall/tls/\*\.conf;|include $OUT/tls/*.conf;|" \
+    -e "s|127\.0\.0\.1:8787|127.0.0.1:$BACKEND|g" \
+    "$SRC/nginx-gradwall.conf" > "$OUT/gradwall.conf"
+  grep -q "listen 127.0.0.1:$HEALTH_PORT" "$OUT/gradwall.conf" || { echo "nginx-sites: the main site's listen line has changed; update docker/nginx-sites.sh"; exit 1; }
+  exit 0
+fi
 
 # HTTPS snippets from setup-https.sh, with their "listen 443" narrowed the same way as port 80
 for f in "$TLS"/*.conf; do

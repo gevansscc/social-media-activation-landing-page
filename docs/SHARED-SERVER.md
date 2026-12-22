@@ -110,9 +110,9 @@ You can test everything except the show network with just the machine's own port
 sudo ./docker/setup-shared.sh --home-only
 ```
 
-It asks for the moderator password, installs Docker if missing, builds GradWall and prints the addresses (`http://<machine>:8090/admin/`, `/display/`, `/submit/`, `/listen/`). It doesn't touch your network settings, install NetworkManager or add firewall rules (except opening port 8090 if ufw is on). Then skip to step 5.
+It asks for the moderator password, installs Docker if missing, builds GradWall and prints the addresses (`http://<machine>:8090/admin/`, `/display/`, `/submit/`, `/listen/`). GradWall answers only on port 8090, so WordPress or anything else on ports 80 and 8080 keeps running. It doesn't touch your network settings, install NetworkManager or add firewall rules (except opening port 8090 if ufw is on). Then skip to step 5.
 
-When the adapter arrives, plug it in and run step 3 and step 4 as written. Your posts, photos and settings stay.
+When the adapter arrives, plug it in and run step 3 and step 4 as written. Your posts, photos and settings stay. From then on GradWall also needs ports 80 and 8080 on the show's addresses, so step 4 lists anything that would be in the way (usually a container to stop during the show).
 
 ## Step 4. Set it up
 
