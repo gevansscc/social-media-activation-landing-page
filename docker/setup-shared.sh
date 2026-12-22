@@ -147,7 +147,11 @@ if [ "$MODE" = remove ]; then
   fi
   rm -f "$NM_CONF" "$CONF"
   systemctl daemon-reload
-  echo "Removed. Your posts, photos and settings are still in $DEST/data; delete that folder to remove them too."
+  if [ -L "$DEST/data" ]; then
+    echo "Removed. Your posts, photos and settings are still in $(readlink "$DEST/data"); delete that folder to remove them too."
+  else
+    echo "Removed. Your posts, photos and settings are still in $DEST/data; delete that folder to remove them too."
+  fi
   exit 0
 fi
 
@@ -256,8 +260,23 @@ if [ "$SRC" != "$DEST" ]; then
   cp -r "$SRC/server" "$SRC/web" "$SRC/deploy" "$SRC/docker" "$SRC/Dockerfile" "$SRC/compose.yaml" "$SRC/.dockerignore" "$DEST/"
 fi
 chmod +x "$DEST"/deploy/*.sh "$DEST"/deploy/guest/*.sh "$DEST"/docker/*.sh
+# Docker from the Snap store (Ubuntu Server offers it) can't see /opt, so the data lives in the one folder it
+# can (/var/snap/docker/common), and /opt/gradwall/data points there for everything else.
+SNAP_DATA=/var/snap/docker/common/gradwall-data
+if [[ "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" == /var/snap/docker/* ]]; then
+  echo "    Docker is the Snap version: GradWall's data goes in $SNAP_DATA"
+  mkdir -p "$SNAP_DATA"
+  if [ -d "$DEST/data" ] && [ ! -L "$DEST/data" ]; then
+    cp -a "$DEST/data/." "$SNAP_DATA/"
+    rm -rf "${DEST:?}/data"
+  fi
+  ln -sfn "$SNAP_DATA" "$DEST/data"
+  echo "GRADWALL_DATA_DIR=$SNAP_DATA" > "$DEST/.env"
+else
+  rm -f "$DEST/.env"
+fi
 mkdir -p "$DEST/data/media"
-chown -R 10001:10001 "$DEST/data"     # the container's "gradwall" user
+chown -R 10001:10001 "$DEST/data/"     # the container's "gradwall" user (the / follows the Snap link)
 install -d -m 755 /etc/gradwall/tls
 
 if [ ! -f /etc/gradwall.env ] || ! grep -q '^GRADWALL_ADMIN_PASSWORD=.' /etc/gradwall.env; then

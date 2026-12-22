@@ -237,6 +237,7 @@ Joining a venue Wi-Fi for internet (`--uplink-ssid` on the Pi) isn't offered her
 | Screens and the admin laptop get an address but no internet | Is the built-in port cabled to the venue's internet? Then `sudo systemctl restart gradwall-forward` and check `sudo iptables -S DOCKER-USER` shows two lines with the show port's name. |
 | Nothing gets an address on the show Wi-Fi | Is the adapter plugged in, and is it the same one? A different adapter has a different name: run step 3 and step 4 again with the new name. Also check the access point is in bridge mode with DHCP off (README, Troubleshooting). |
 | Setup says the show port "is set up in netplan" | Ubuntu's network settings (`/etc/netplan/*.yaml`) grab every port named `en*`. Change that rule to your home port's name only, `sudo netplan apply`, then run step 4 again. |
+| Setup stops with `mkdir /opt/gradwall: read-only file system` | Docker is the Snap version (Ubuntu Server's installer offers it), which can't see `/opt`. Update (`git pull`) and run the setup again: it now keeps GradWall's data in `/var/snap/docker/common/gradwall-data`, with `/opt/gradwall/data` pointing there. Don't `snap remove docker` without backing that folder up first. |
 | `http://<machine>:8090` doesn't open at home | Check `sudo docker ps` shows `gradwall` as healthy. A firewall other than ufw needs port 8090 opened. Or you set `--home-port 0`. |
 | Admin page says the backup stick isn't named GRADWALL | Rename the stick to GRADWALL on any computer, and plug it back in. |
 
