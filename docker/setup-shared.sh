@@ -11,6 +11,8 @@
 #   - two firewall rules let the show's screens and admin laptop through Docker's firewall to the internet
 #   - the admin page can't shut this machine down, and backs up only to a USB stick named GRADWALL
 #
+#   sudo ./docker/setup-shared.sh --home-only                  just try it on your home network first (no
+#                                                              show adapter needed; add --show-port later)
 #   sudo ./docker/setup-shared.sh --list-ports                 which Ethernet ports this machine has
 #   sudo ./docker/setup-shared.sh --show-port enx00e04c680001 --staff-ssid GradShow-Wall \
 #        --guest-ssid GradShow-Share --guest-password 'share2026'
@@ -25,7 +27,7 @@ DEST=/opt/gradwall
 CONF=/etc/gradwall/shared.conf
 NM_CONF=/etc/NetworkManager/conf.d/90-gradwall-show-port.conf
 SHOW_PORT=""; HOME_PORT=8090; DOMAIN="gradshow.internal"; GUEST_VLAN=20
-STAFF_SSID="GradShow-Wall"; G_SSID=""; G_PASS=""; G_OPEN=0; MODE=setup
+STAFF_SSID="GradShow-Wall"; G_SSID=""; G_PASS=""; G_OPEN=0; MODE=setup; HOME_ONLY=0
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a   # no apt pop-ups on a headless machine
 
 while [ $# -gt 0 ]; do
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     --guest-ssid) G_SSID="$2"; shift 2;;
     --guest-password) G_PASS="$2"; shift 2;;
     --guest-open) G_OPEN=1; shift;;
+    --home-only) HOME_ONLY=1; shift;;
     --list-ports) MODE=list; shift;;
     --check) MODE=check; shift;;
     --remove) MODE=remove; shift;;
@@ -152,10 +155,15 @@ fi
 command -v apt-get >/dev/null || { echo "This script is for Ubuntu or Debian (apt). See docs/SHARED-SERVER.md."; exit 1; }
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in arm64|amd64) ;; *) echo "Docker needs a 64-bit system (this is $ARCH)."; exit 1;; esac
-if [ -z "$SHOW_PORT" ]; then
+if [ "$HOME_ONLY" = 1 ]; then
+  [ -z "$SHOW_PORT" ] || { echo "Use --home-only or --show-port, not both."; exit 1; }
+  [ "$HOME_PORT" != 0 ] || { echo "--home-only needs a test port (--home-port 8090)."; exit 1; }
+elif [ -z "$SHOW_PORT" ]; then
   echo "Which port is for the show? Ethernet ports on this machine:"; list_ports
-  echo; echo "Run again with --show-port <name>. Plug the show's Ethernet adapter in first."; exit 1
+  echo; echo "Run again with --show-port <name>. Plug the show's Ethernet adapter in first."
+  echo "No adapter yet? Try it on your home network first:  sudo $0 --home-only"; exit 1
 fi
+if [ "$HOME_ONLY" = 0 ]; then
 [[ "$SHOW_PORT" =~ ^[A-Za-z0-9_-]{1,15}$ ]] || { echo "--show-port must be a port name (letters and digits, up to 15)."; exit 1; }
 [ -e "/sys/class/net/$SHOW_PORT" ] || { echo "There's no port called $SHOW_PORT. Is the adapter plugged in?"; list_ports; exit 1; }
 is_ethernet "$SHOW_PORT" || { echo "$SHOW_PORT isn't a wired Ethernet port. The access point needs one."; exit 1; }
@@ -171,6 +179,7 @@ if command -v networkctl >/dev/null && networkctl list --no-legend 2>/dev/null |
   echo "home port only (sudo netplan apply), then run this again, so the show port is left to GradWall."
   exit 1
 fi
+fi   # show port checks
 if ! [[ "$GUEST_VLAN" =~ ^[0-9]{1,4}$ ]] || [ "$GUEST_VLAN" -gt 4094 ]; then
   echo "--guest-vlan is a number from 1 to 4094 (0 = no upload network)."; exit 1
 fi
@@ -190,7 +199,7 @@ systemctl is-active --quiet NetworkManager 2>/dev/null && NM_WAS_THERE=1
 
 # NetworkManager runs only the show port, unless it already runs this machine's network (Ubuntu Desktop).
 # Written before NetworkManager is installed, so it never touches your home port, not even once.
-if [ "$NM_WAS_THERE" = 0 ]; then
+if [ "$NM_WAS_THERE" = 0 ] && [ "$HOME_ONLY" = 0 ]; then   # (home test only: no NetworkManager)
   mkdir -p "$(dirname "$NM_CONF")"
   cat > "$NM_CONF" <<EOF
 # Made by GradWall's docker/setup-shared.sh: NetworkManager runs the show's port (and its VLANs), nothing else.
@@ -199,9 +208,14 @@ unmanaged-devices=*,except:interface-name:$SHOW_PORT,except:interface-name:$SHOW
 EOF
 fi
 
-echo "==> Packages (NetworkManager, nftables, Docker if missing)"
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl nftables iptables python3 network-manager dnsmasq-base >/dev/null
+if [ "$HOME_ONLY" = 1 ]; then
+  echo "==> Packages (Docker if missing)"
+  apt-get install -y -qq ca-certificates curl python3 >/dev/null
+else
+  echo "==> Packages (NetworkManager, nftables, Docker if missing)"
+  apt-get install -y -qq ca-certificates curl nftables iptables python3 network-manager dnsmasq-base >/dev/null
+fi
 if ! docker compose version >/dev/null 2>&1; then
   # shellcheck disable=SC1091
   . /etc/os-release
@@ -216,15 +230,18 @@ if ! docker compose version >/dev/null 2>&1; then
   apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 fi
 systemctl enable --now docker >/dev/null 2>&1
-systemctl enable NetworkManager >/dev/null 2>&1
-systemctl restart NetworkManager
-for _ in $(seq 1 20); do nmcli -t -f DEVICE dev 2>/dev/null | grep -qx "$SHOW_PORT" && break; sleep 0.5; done
+if [ "$HOME_ONLY" = 0 ]; then
+  systemctl enable NetworkManager >/dev/null 2>&1
+  systemctl restart NetworkManager
+  for _ in $(seq 1 20); do nmcli -t -f DEVICE dev 2>/dev/null | grep -qx "$SHOW_PORT" && break; sleep 0.5; done
+fi
 
 mkdir -p /etc/gradwall
 cat > "$CONF" <<EOF
 # docker/setup-shared.sh: GradWall shares this machine with other things.
 SHOW_PORT=$SHOW_PORT
 NM_INSTALLED_BY_GRADWALL=$([ "$NM_WAS_THERE" = 0 ] && echo 1 || echo 0)
+HOME_ONLY=$HOME_ONLY
 EOF
 
 # nginx binds the show addresses even while the show adapter is unplugged (at home)
@@ -269,6 +286,12 @@ echo
 [ "$(docker inspect -f '{{.State.Health.Status}}' gradwall 2>/dev/null)" = healthy ] || {
   echo "GradWall did not come up. Last log lines:"; docker logs --tail 20 gradwall; exit 1; }
 
+if [ "$HOME_ONLY" = 1 ]; then
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    echo "==> ufw is on: opening the test port $HOME_PORT"
+    ufw allow "$HOME_PORT/tcp" comment gradwall-home-test >/dev/null
+  fi
+else
 echo "==> Firewall: let the show's staff network through to the internet"
 install -m 644 "$DEST/docker/gradwall-forward.service" /etc/systemd/system/
 systemctl daemon-reload
@@ -286,6 +309,7 @@ if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: activ
     done
   fi
 fi
+fi   # show firewall
 
 echo "==> Host helper: clock, USB backups (only to a stick named GRADWALL), no shutting down from the admin page"
 mkdir -p /etc/systemd/system/gradwall-host.service.d
@@ -299,6 +323,24 @@ systemctl daemon-reload
 systemctl enable --now gradwall-host.path >/dev/null 2>&1
 GRADWALL_ALLOW_SHUTDOWN=0 GRADWALL_BACKUP_LABEL=GRADWALL python3 "$DEST/deploy/host/gradwall-host.py" status || true
 
+HOST_IP="$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+if [ "$HOME_ONLY" = 1 ]; then
+  cat <<DONE
+
+Done. GradWall runs in Docker beside your other services, on your home network only, and starts at every boot.
+  Moderation page:   http://${HOST_IP:-<this machine>}:$HOME_PORT/admin/
+  The wall:          http://${HOST_IP:-<this machine>}:$HOME_PORT/display/
+  Phone uploads:     http://${HOST_IP:-<this machine>}:$HOME_PORT/submit/
+  Listening station: http://${HOST_IP:-<this machine>}:$HOME_PORT/listen/
+  Voice booth:       through an SSH tunnel (docs/SHARED-SERVER.md, step 5)
+
+Your network settings weren't touched. For the show, plug in a USB Ethernet adapter and run this again with
+--show-port (sudo $DEST/docker/setup-shared.sh --list-ports shows its name). Posts, photos and settings stay.
+Undo:              sudo $DEST/docker/setup-shared.sh --remove
+DONE
+  exit 0
+fi
+
 echo "==> The show network on $SHOW_PORT"
 NETARGS=(--trunk "$SHOW_PORT" --guest-vlan "$GUEST_VLAN" --staff-ssid "$STAFF_SSID" --domain "$DOMAIN")
 [ -n "$G_SSID" ] && NETARGS+=(--guest-ssid "$G_SSID")
@@ -308,8 +350,6 @@ NETARGS=(--trunk "$SHOW_PORT" --guest-vlan "$GUEST_VLAN" --staff-ssid "$STAFF_SS
 
 echo
 check_clashes || echo "     (Run  sudo $DEST/docker/setup-shared.sh --check  again before the show.)"
-
-HOST_IP="$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
 cat <<DONE
 
 Done. GradWall runs in Docker beside your other services, and starts by itself at every boot.

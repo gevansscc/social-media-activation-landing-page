@@ -102,6 +102,18 @@ You get something like:
 
 The adapter is the one marked **free**, usually `enx` followed by 12 letters and digits. Write its name down.
 
+## No adapter yet? Try it at home first
+
+You can test everything except the show network with just the machine's own port:
+
+```bash
+sudo ./docker/setup-shared.sh --home-only
+```
+
+It asks for the moderator password, installs Docker if missing, builds GradWall and prints the addresses (`http://<machine>:8090/admin/`, `/display/`, `/submit/`, `/listen/`). It doesn't touch your network settings, install NetworkManager or add firewall rules (except opening port 8090 if ufw is on). Then skip to step 5.
+
+When the adapter arrives, plug it in and run step 3 and step 4 as written. Your posts, photos and settings stay.
+
 ## Step 4. Set it up
 
 ```bash
