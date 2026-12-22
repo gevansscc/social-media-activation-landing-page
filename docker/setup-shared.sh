@@ -136,7 +136,7 @@ if [ "$MODE" = remove ]; then
   systemctl disable --now gradwall-forward.service gradwall-host.path 2>/dev/null || true
   "$DEST/docker/shared-forward.sh" del 2>/dev/null || true
   rm -f /etc/systemd/system/gradwall-forward.service /etc/systemd/system/gradwall-host.path /etc/systemd/system/gradwall-host.service
-  rm -rf /etc/systemd/system/gradwall-host.service.d
+  rm -rf /etc/systemd/system/gradwall-host.service.d /etc/systemd/system/gradwall-host.path.d
   rm -f /etc/sysctl.d/60-gradwall.conf
   if command -v ufw >/dev/null; then   # the rules this script added (comment gradwall-...), newest first
     ufw status numbered 2>/dev/null | sed -n 's/^\[ *\([0-9]*\)\].*# gradwall-.*/\1/p' | sort -rn |
@@ -338,16 +338,25 @@ fi
 fi   # show firewall
 
 echo "==> Host helper: clock, USB backups (only to a stick named GRADWALL), no shutting down from the admin page"
-mkdir -p /etc/systemd/system/gradwall-host.service.d
-cat > /etc/systemd/system/gradwall-host.service.d/shared.conf <<'EOF'
+# The helper never follows links in the data folder, so with Snap Docker it's given the real folder.
+DATA_REAL="$(readlink -f "$DEST/data")"
+mkdir -p /etc/systemd/system/gradwall-host.service.d /etc/systemd/system/gradwall-host.path.d
+cat > /etc/systemd/system/gradwall-host.service.d/shared.conf <<EOF
 # docker/setup-shared.sh: this machine runs other things too.
 [Service]
-Environment=GRADWALL_ALLOW_SHUTDOWN=0 GRADWALL_BACKUP_LABEL=GRADWALL
+Environment=GRADWALL_ALLOW_SHUTDOWN=0 GRADWALL_BACKUP_LABEL=GRADWALL GRADWALL_DATA=$DATA_REAL
 EOF
+if [ "$DATA_REAL" != "$DEST/data" ]; then
+  printf '# docker/setup-shared.sh: the data folder is elsewhere (Snap Docker).\n[Path]\nDirectoryNotEmpty=%s/host/requests\n' \
+    "$DATA_REAL" > /etc/systemd/system/gradwall-host.path.d/shared.conf
+else
+  rm -f /etc/systemd/system/gradwall-host.path.d/shared.conf
+fi
 install -m 644 "$DEST/deploy/host/gradwall-host.service" "$DEST/deploy/host/gradwall-host.path" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now gradwall-host.path >/dev/null 2>&1
-GRADWALL_ALLOW_SHUTDOWN=0 GRADWALL_BACKUP_LABEL=GRADWALL python3 "$DEST/deploy/host/gradwall-host.py" status || true
+systemctl enable gradwall-host.path >/dev/null 2>&1
+systemctl restart gradwall-host.path
+GRADWALL_ALLOW_SHUTDOWN=0 GRADWALL_BACKUP_LABEL=GRADWALL GRADWALL_DATA="$DATA_REAL" python3 "$DEST/deploy/host/gradwall-host.py" status || true
 
 HOST_IP="$(ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
 if [ "$HOME_ONLY" = 1 ]; then
