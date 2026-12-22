@@ -271,7 +271,9 @@ if [[ "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" == /var/snap/do
     rm -rf "${DEST:?}/data"
   fi
   ln -sfn "$SNAP_DATA" "$DEST/data"
-  echo "GRADWALL_DATA_DIR=$SNAP_DATA" > "$DEST/.env"
+  # Snap Docker's own sandbox stops containers with no-new-privileges from starting ("exec /sbin/docker-init:
+  # operation not permitted"). The rest of the lock-down (read-only, no capabilities, not root) stays.
+  printf 'GRADWALL_DATA_DIR=%s\nGRADWALL_NO_NEW_PRIVILEGES=false\n' "$SNAP_DATA" > "$DEST/.env"
 else
   rm -f "$DEST/.env"
 fi
