@@ -21,6 +21,29 @@
     });
   });
 
+  // ------------------------------------------------------------ the posters: they move while they're on screen
+  var posterVids = Array.prototype.slice.call(document.querySelectorAll(".poster video"));
+  if (posterVids.length) {
+    var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if ("IntersectionObserver" in window && !still) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          var v = e.target;
+          if (e.isIntersecting) { v.preload = "auto"; v.play().catch(function () {}); } else v.pause();
+        });
+      }, { threshold: 0.35 });
+      posterVids.forEach(function (v) { io.observe(v); });
+    }
+    // a click opens it full screen (with the browser's own controls), or plays it where it is
+    posterVids.forEach(function (v) {
+      v.addEventListener("click", function () {
+        var fs = v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen;
+        v.play().catch(function () {});
+        if (fs) { try { var r = fs.call(v); if (r && r.catch) r.catch(function () {}); } catch (err) { /* fine where it is */ } }
+      });
+    });
+  }
+
   // ------------------------------------------------------------ voice messages in the grid
   var audio = new Audio(), playingCard = null, playAll = false;
   audio.preload = "none";

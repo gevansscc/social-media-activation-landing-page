@@ -103,6 +103,18 @@ main { padding: clamp(20px, 3vw, 40px) var(--pad) 80px; columns: 4 300px; column
 
 .empty { color: var(--muted); font-size: 22px; }
 
+/* ---------------------------------------------------------------- the students' motion posters */
+.posters { padding: clamp(10px, 2vw, 24px) var(--pad) clamp(30px, 4vw, 56px); }
+.posters h2 { margin: 0 0 clamp(16px, 2vw, 26px); font: 500 14px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+.p-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46vw, 210px), 1fr)); gap: clamp(12px, 1.6vw, 22px); }
+.poster { margin: 0; min-width: 0; }
+.poster video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: contain; background: #000; border-radius: 6px; cursor: pointer; }
+.poster figcaption { margin-top: 10px; display: flex; flex-direction: column; gap: 3px; font-size: 15px; line-height: 1.25; }
+.poster figcaption b { font-weight: 800; font-stretch: 75%; font-size: 19px; text-transform: uppercase; letter-spacing: .01em; }
+.poster figcaption span { color: #cfcbc4; }
+.poster figcaption a { font: 500 12px/1.4 var(--mono); color: var(--muted); text-decoration: none; }
+.poster figcaption a:hover { color: var(--accent); }
+
 /* ---------------------------------------------------------------- footer */
 footer { padding: 60px var(--pad) 80px; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; }
 footer p { max-width: 52em; margin: 0 0 10px; }

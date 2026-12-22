@@ -590,7 +590,8 @@
       const c = s.counts, mb = (s.zip_bytes / 1048576).toFixed(s.zip_bytes > 1048576 * 10 ? 0 : 1);
       const n = (k, one, many) => `${c[k]} ${c[k] === 1 ? one : many}`;
       msg.textContent = `Last built ${new Date(s.built_at).toLocaleString()}: ${s.posts} posts (${n("photo", "photo", "photos")}, ` +
-        `${n("video", "video", "videos")}, ${n("voice", "voice message", "voice messages")}, ${n("words", "note", "notes")}), ${mb} MB. ` +
+        `${n("video", "video", "videos")}, ${n("voice", "voice message", "voice messages")}, ${n("words", "note", "notes")})` +
+        (s.posters ? ` and ${s.posters} ${s.posters === 1 ? "poster" : "posters"}` : "") + `, ${mb} MB. ` +
         `${st.would_include} of ${st.approved} posts on the wall would go in now.`;
     } else msg.textContent = `Not built yet. ${st.would_include} of ${st.approved} posts on the wall would go in.`;
     clearTimeout(agTimer);
@@ -640,6 +641,239 @@
     try { renderAfterglow(await api("/api/admin/afterglow", {})); } catch (e) { toast(e.message, null, true); loadAfterglow(); }
   };
 
+
+  // ------------------------------------------------------------ the poster reel
+  const rform = $("reelForm");
+  let reelInfo = null, posterList = [], postersTimer = 0, uploading = false;
+  const rows = new Map();                        // poster id -> its row in the list
+  const mins = s => s < 90 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
+
+  async function loadPosters() {
+    clearTimeout(postersTimer);
+    try { renderPosters(await api("/api/admin/posters")); } catch (e) { $("reelSummary").textContent = e.message; }
+    if ($("postersDlg").open) postersTimer = setTimeout(loadPosters, 2000);
+  }
+
+  function renderPosters(d) {
+    reelInfo = d.reel; posterList = d.posters;
+    const r = d.reel, set = r.settings;
+    // the settings form (not while someone is typing in it)
+    if (!rform.contains(document.activeElement)) {
+      rform.elements.on.checked = !!set.on; rform.elements.credit.checked = !!set.credit; rform.elements.qr.checked = !!set.qr;
+      rform.elements.per_turn.value = set.per_turn; rform.elements.wall_seconds.value = set.wall_seconds;
+    }
+    // what's on now
+    const now = r.now, held = !!r.hold;
+    const box = $("reelNow");
+    box.className = "reel-now" + (set.on ? held ? " held" : " live" : "");
+    let line = "The reel is off. Switch it on below: the first poster starts on every poster screen about 7 seconds later.";
+    if (set.on && !now && !r.next.length) line = "On, but no poster is ready yet. Add some below.";
+    else if (set.on && now) {
+      const left = now.ends_in == null ? "held until you let it go" : `${Math.max(0, now.ends_in)} s left`;
+      line = now.kind === "wall" ? `On the poster screens now: the live wall (${left})` : `On the poster screens now: ${now.label} (${left})`;
+    } else if (set.on && r.next.length) line = `Starting in ${Math.max(0, r.next[0].starts_in)} s with ${r.next[0].label}`;
+    $("reelNowText").textContent = line;
+    $("reelNextText").textContent = set.on && r.next.length && !held ? "Next: " + r.next.map(x => x.label).join(" · ") : "";
+    $("reelSkip").disabled = !set.on || !now;
+    $("reelHold").hidden = held; $("reelRelease").hidden = !held;
+    $("reelHold").disabled = !set.on || !now || now.kind !== "poster";
+    $("postersBtn").classList.toggle("on", !!set.on && !held);
+    $("postersBtn").classList.toggle("held", !!set.on && held);
+    // the list
+    const ready = posterList.filter(p => p.status === "ready" && p.enabled);
+    const secs = ready.reduce((a, p) => a + Math.max(4, p.seconds || 20), 0);
+    const turns = set.wall_seconds ? Math.ceil(ready.length / Math.max(1, set.per_turn)) : 0;
+    const busy = posterList.filter(p => p.status === "processing").length;
+    const failed = posterList.filter(p => p.status === "failed").length;
+    $("reelSummary").className = "status" + (failed ? " err" : "");
+    $("reelSummary").textContent = !posterList.length ? "No posters yet." :
+      `${ready.length} of ${posterList.length} posters in the reel: ${mins(secs)} of posters` +
+      (turns ? `, ${mins(secs + turns * set.wall_seconds)} round with the wall turns.` : ".") +
+      (busy ? ` ${busy} getting ready…` : "") + (failed ? ` ${failed} couldn't be used (in red).` : "");
+    renderPosterRows(now && now.kind === "poster" ? now.id : null);
+  }
+
+  function renderPosterRows(nowId) {
+    const list = $("posterList");
+    const ids = new Set(posterList.map(p => p.id));
+    for (const [id, row] of rows) if (!ids.has(id)) { row.remove(); rows.delete(id); }
+    posterList.forEach((p, n) => {
+      let row = rows.get(p.id);
+      const sig = [p.status, p.message, p.enabled, p.still, p.seconds].join("|");
+      if (!row || (row._sig !== sig && !row.contains(document.activeElement))) {
+        const fresh = buildPosterRow(p);
+        if (row) row.replaceWith(fresh);
+        row = fresh; rows.set(p.id, row);
+      }
+      row.querySelector(".p-num").textContent = n + 1;
+      row.classList.toggle("now", p.id === nowId);
+      const live = row.querySelector(".live");
+      if (live) live.hidden = p.id !== nowId;
+      if (list.children[n] !== row) list.insertBefore(row, list.children[n] || null);
+    });
+  }
+
+  function buildPosterRow(p) {
+    const row = el("li", "prow" + (p.enabled ? "" : " off") + (p.status === "failed" ? " failed" : ""));
+    row.dataset.id = p.id;
+    row._sig = [p.status, p.message, p.enabled, p.still, p.seconds].join("|");
+    const grip = el("span", "p-grip", "⠿"); grip.title = "Drag to change the order";
+    grip.addEventListener("mousedown", () => { row.draggable = true; });   // only the handle drags: text boxes stay selectable
+    grip.addEventListener("mouseup", () => { row.draggable = false; });
+    const thumb = el("button", "p-thumb" + (p.status === "ready" ? "" : " wait")); thumb.type = "button";
+    if (p.still) { thumb.style.backgroundImage = `url("${p.still}")`; thumb.title = "Play it"; thumb.onclick = () => previewPoster(p); }
+    else thumb.textContent = p.status === "failed" ? "✕" : "…";
+    const main = el("div", "p-main");
+    const fields = el("div", "p-fields");
+    const field = (key, ph, type) => {
+      const i = el("input"); i.type = type || "text"; i.value = p[key] || ""; i.placeholder = ph; i.setAttribute("aria-label", ph);
+      i.onchange = () => savePoster(p.id, { [key]: i.value }, i);
+      return i;
+    };
+    fields.append(field("designer", "Designer's name"), field("title", "Title (optional)"), field("url", "Portfolio link (optional)", "url"));
+    const meta = el("div", "p-meta");
+    const bits = [];
+    if (p.original_name) bits.push(p.original_name);
+    if (p.seconds) bits.push(`${p.seconds.toFixed(1)} s`);
+    if (p.width) bits.push(`${p.width} × ${p.height}`);
+    meta.append(bits.join(" · "));
+    if (p.status === "processing") meta.append(" · ", el("span", "busy", "Getting it ready for the players…"));
+    else if (p.status === "failed") meta.append(" · ", el("span", "err", p.message || "Couldn't be used."));
+    else if (p.message) meta.append(" · " + p.message);
+    const live = el("span", "live", " · ON THE SCREENS NOW"); live.hidden = true; meta.append(live);
+    main.append(fields, meta);
+    const acts = el("div", "p-acts");
+    const on = el("label", "switch"); const cb = el("input"); cb.type = "checkbox"; cb.checked = p.enabled;
+    cb.onchange = () => savePoster(p.id, { enabled: cb.checked }); on.append(cb, " In the reel");
+    const r1 = el("div", "row"), r2 = el("div", "row");
+    const btn = (label, fn, cls) => { const b = el("button", cls || "ghost", label); b.type = "button"; b.onclick = fn; return b; };
+    const ok = p.status === "ready" && p.enabled;
+    const showNow = btn("Show next", () => reelAct("show", p.id, "Showing on the poster screens in about 7 seconds"));
+    const holdIt = btn("Hold", () => reelAct("hold", p.id, "Held on the poster screens until you let it go"));
+    showNow.disabled = holdIt.disabled = !ok;
+    showNow.title = "Put it on the poster screens next (in about 7 seconds); the reel carries on from it";
+    holdIt.title = "Keep it on the poster screens until you click Let it go";
+    r1.append(showNow, holdIt);
+    r2.append(btn("Delete", () => deletePoster(p), "no"));
+    acts.append(on, r1, r2);
+    row.append(grip, el("span", "p-num"), thumb, main, acts);
+    // drag to reorder
+    row.addEventListener("dragstart", e => {
+      row.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.id);
+    });
+    row.addEventListener("dragend", () => { row.classList.remove("dragging"); row.draggable = false; clearDrop(); });
+    row.addEventListener("dragover", e => {
+      e.preventDefault();
+      const r = row.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+      clearDrop(); row.classList.add(after ? "drop-after" : "drop-before");
+    });
+    row.addEventListener("drop", e => {
+      e.preventDefault();
+      const id = e.dataTransfer.getData("text/plain"), after = row.classList.contains("drop-after");
+      clearDrop();
+      if (!id || id === p.id) return;
+      const order = posterList.map(x => x.id).filter(x => x !== id);
+      order.splice(order.indexOf(p.id) + (after ? 1 : 0), 0, id);
+      saveOrder(order);
+    });
+    return row;
+  }
+  const clearDrop = () => document.querySelectorAll(".drop-before, .drop-after").forEach(n => n.classList.remove("drop-before", "drop-after"));
+
+  async function saveOrder(order) {
+    posterList.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    renderPosterRows(reelInfo && reelInfo.now && reelInfo.now.id);
+    try { renderPosters(await api("/api/admin/posters/order", { ids: order })); toast("New order saved. The poster screens follow it after the poster that's on now."); }
+    catch (e) { toast(e.message, null, true); loadPosters(); }
+  }
+
+  async function savePoster(id, change, input) {
+    try {
+      renderPosters(await api("/api/admin/posters/" + id, change));
+      if (input) { input.classList.add("saved"); toast("Saved"); }
+    } catch (e) { toast(e.message, null, true); loadPosters(); }
+  }
+
+  async function deletePoster(p) {
+    if (!confirm(`Delete ${p.designer || p.original_name || "this poster"} from the reel?\n\nIts file is removed from the server too.`)) return;
+    try { renderPosters(await api(`/api/admin/posters/${p.id}/delete`, {})); toast("Deleted"); }
+    catch (e) { toast(e.message, null, true); }
+  }
+
+  async function reelAct(what, id, msg) {
+    try { renderPosters(await api("/api/admin/reel/" + what, id ? { id } : {})); toast(msg); }
+    catch (e) { toast(e.message, null, true); }
+  }
+  $("reelSkip").onclick = () => reelAct("skip", null, "Moving on in about 7 seconds");
+  $("reelHold").onclick = () => reelAct("hold", null, "Held on the poster screens until you let it go");
+  $("reelRelease").onclick = () => reelAct("release", null, "The reel carries on in about 7 seconds");
+
+  rform.addEventListener("change", async () => {
+    const f = rform.elements;
+    if (!f.per_turn.checkValidity() || !f.wall_seconds.checkValidity()) return rform.reportValidity();
+    const body = { on: f.on.checked, credit: f.credit.checked, qr: f.qr.checked,
+      per_turn: Number(f.per_turn.value), wall_seconds: Number(f.wall_seconds.value) };
+    const wasOn = reelInfo && reelInfo.settings.on;
+    try {
+      renderPosters(await api("/api/admin/reel", body));
+      toast(body.on && !wasOn ? "Poster reel on: the first poster starts in about 7 seconds" :
+        !body.on && wasOn ? "Poster reel off: the poster screens show the wall" : "Saved");
+    } catch (e) { toast(e.message, null, true); loadPosters(); }
+  });
+
+  function previewPoster(p) {
+    const d = el("dialog", "p-preview");
+    const v = el("video"); Object.assign(v, { src: p.src, controls: true, autoplay: true, loop: true, muted: true, playsInline: true });
+    d.append(v);
+    d.addEventListener("click", e => { if (e.target === d) d.close(); });
+    d.addEventListener("close", () => { v.pause(); d.remove(); });
+    document.body.append(d);
+    d.showModal();
+  }
+
+  // Uploads go one at a time, the file itself as the body (no JSON), with progress.
+  $("posterFiles").onchange = async e => {
+    const files = Array.from(e.target.files);
+    e.target.value = "";
+    if (!files.length || uploading) return;
+    uploading = true;
+    const st = $("posterUpStatus");
+    let ok = 0;
+    for (let n = 0; n < files.length; n++) {
+      const f = files[n];
+      const label = `Uploading ${files.length > 1 ? `${n + 1} of ${files.length}: ` : ""}${f.name}`;
+      st.className = "status"; st.textContent = label + "…";
+      try {
+        const d = await new Promise((resolve, reject) => {
+          const x = new XMLHttpRequest();
+          x.open("POST", "/api/admin/posters/upload");
+          x.setRequestHeader("X-GradWall-Upload", "1");
+          x.setRequestHeader("X-File-Name", encodeURIComponent(f.name));
+          x.setRequestHeader("Content-Type", f.type || "video/mp4");
+          x.upload.onprogress = ev => { if (ev.lengthComputable) st.textContent = `${label} (${Math.round(ev.loaded / ev.total * 100)}%)`; };
+          x.onload = () => {
+            let body = {};
+            try { body = JSON.parse(x.responseText); } catch (err) { /* not JSON: a proxy error page */ }
+            x.status >= 200 && x.status < 300 ? resolve(body) :
+              reject(new Error(body.error || (x.status === 413 ? "That file is too big for the server." : `Upload failed (${x.status})`)));
+          };
+          x.onerror = () => reject(new Error("The upload was cut off. Check the connection and try again."));
+          x.send(f);
+        });
+        ok++;
+        renderPosters(d);
+      } catch (err) {
+        toast(`${f.name}: ${err.message}`, null, true);
+      }
+    }
+    uploading = false;
+    st.className = "status ok";
+    st.textContent = ok ? `${ok} uploaded. Each is checked (and converted if needed) before it joins the reel.` : "";
+    loadPosters();
+  };
+
+  $("postersBtn").onclick = () => { $("postersDlg").showModal(); loadPosters(); };
+  $("postersDlg").addEventListener("close", () => clearTimeout(postersTimer));
 
   // ------------------------------------------------------------ the server Pi: clock, backup, shut down
   let host = null, clockOffset = 0, clockHidden = false, hostTimer = 0;
@@ -790,4 +1024,6 @@
   load();
   loadHost();
   setInterval(() => loadSettings(true), 30000);
+  api("/api/admin/posters").then(renderPosters).catch(() => {});
+  setInterval(() => { if (!$("postersDlg").open) api("/api/admin/posters").then(renderPosters).catch(() => {}); }, 30000);
 })();

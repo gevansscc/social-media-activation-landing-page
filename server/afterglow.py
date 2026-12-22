@@ -183,9 +183,10 @@ def collect(rows, settings, media_dir, include):
     return items
 
 
-def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=None, logo=None):
+def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=None, logo=None, posters=None):
     """Write the site into out_dir (replacing what's there). Returns a summary dict.
-    logo: the show's logo (a PNG, already checked by the server), shown at the top; None or missing = no logo."""
+    logo: the show's logo (a PNG, already checked by the server), shown at the top; None or missing = no logo.
+    posters: the students' motion posters, in reel order: [{file, still, designer, title, url}] (paths to the files)."""
     say = progress or (lambda msg: None)
     out_dir = Path(out_dir)
     site = out_dir / "afterglow"
@@ -232,6 +233,24 @@ def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=N
         if n % 25 == 0:
             say(f"Placed {n} of {len(items)} posts")
 
+    reel = []
+    for n, pz in enumerate(posters or [], 1):
+        src = Path(pz["file"])
+        if not src.is_file():
+            continue
+        (site / "posters").mkdir(exist_ok=True)
+        base = f"poster-{n:03d}"
+        place(src, site / "posters" / (base + ".mp4"))
+        entry = {"file": f"posters/{base}.mp4", "designer": pz.get("designer") or "", "title": pz.get("title") or "",
+                 "url": pz.get("url") or ""}
+        still = Path(pz["still"]) if pz.get("still") else None
+        if still and still.is_file():
+            place(still, site / "posters" / (base + ".jpg"))
+            entry["still"] = f"posters/{base}.jpg"
+        reel.append(entry)
+    if reel:
+        say(f"Placed {len(reel)} posters")
+
     for f in FONT_DIR.glob("*"):
         if f.is_file():
             shutil.copy2(f, site / "assets" / "fonts" / f.name)
@@ -242,10 +261,10 @@ def build(rows, settings, media_dir, out_dir, include, make_zip=True, progress=N
         logo_size = image_size(Path(logo))
         if logo_size:
             shutil.copyfile(logo, site / "assets" / "logo.png")
-    (site / "index.html").write_text(render_page(cards, counts, len(people), settings, logo_size), encoding="utf-8")
+    (site / "index.html").write_text(render_page(cards, counts, len(people), settings, logo_size, reel), encoding="utf-8")
     (site / "README.txt").write_text(README_TXT, encoding="utf-8")
 
-    summary = {"posts": len(cards), "counts": counts, "people": len(people), "built_at": datetime.now(timezone.utc)
+    summary = {"posts": len(cards), "counts": counts, "people": len(people), "posters": len(reel), "built_at": datetime.now(timezone.utc)
                .replace(microsecond=0).isoformat().replace("+00:00", "Z"), "zip": None, "zip_bytes": 0}
     if make_zip:
         say("Packing the zip")
@@ -307,7 +326,17 @@ def render_card(c):
             f'</div></article>')
 
 
-def render_page(cards, counts, people, settings, logo=None):
+def render_poster(p):
+    who = esc(p["designer"]) or "&nbsp;"
+    link = f' <a href="{esc(p["url"])}" rel="noopener">Portfolio ↗</a>' if p["url"] else ""
+    still = f' poster="{p["still"]}"' if p.get("still") else ""
+    title = f'<span>{esc(p["title"])}</span>' if p["title"] else ""
+    return (f'<figure class="poster"><video src="{p["file"]}"{still} muted loop playsinline preload="none" '
+            f'aria-label="{esc((p["designer"] + " " + p["title"]).strip()) or "Poster"}"></video>'
+            f'<figcaption><b>{who}</b>{title}{link}</figcaption></figure>')
+
+
+def render_page(cards, counts, people, settings, logo=None, posters=None):
     title = settings.get("title") or "Grad Show"
     tag = re.sub(r"[^A-Za-z0-9_]", "", settings.get("hashtag", ""))
     accent = settings.get("accent") if re.match(r"^#[0-9a-fA-F]{6}$", settings.get("accent") or "") else "#ff5a1f"
@@ -324,6 +353,12 @@ def render_page(cards, counts, people, settings, logo=None):
             parts.append(f'<li><b>{counts[k]}</b> {one if counts[k] == 1 else many}</li>')
     if people:
         parts.append(f'<li><b>{people}</b> {"person" if people == 1 else "people"} named</li>')
+    if posters:
+        parts.insert(0, f'<li><b>{len(posters)}</b> {"poster" if len(posters) == 1 else "posters"}</li>')
+    reel = ""
+    if posters:
+        reel = (f'<section class="posters" aria-labelledby="postersHead"><h2 id="postersHead">The posters</h2>'
+                f'<div class="p-grid">{"".join(render_poster(p) for p in posters)}</div></section>')
     filters = [("all", "Everything", len(cards))] + [(k, lbl, counts[k]) for k, lbl in
                                                      (("photo", "Photos"), ("video", "Videos"), ("voice", "Voice"), ("words", "Words")) if counts[k]]
     fbtns = "".join(f'<button type="button" data-filter="{k}"{" aria-pressed=true" if k == "all" else " aria-pressed=false"}>'
@@ -355,6 +390,7 @@ def render_page(cards, counts, people, settings, logo=None):
   {f'<p class="note">{esc(note)}</p>' if note else ""}
   <ul class="counts">{"".join(parts)}</ul>
 </header>
+{reel}
 <nav class="bar" aria-label="Show">
   <div class="filters">{fbtns}</div>
   <div class="tools">
@@ -428,8 +464,15 @@ def main():
     out = Path(a.out) if a.out else data / "afterglow"
     out.mkdir(parents=True, exist_ok=True)
     t = time.time()
+    posters = []
+    if settings.get("afterglow_posters", True) and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='posters'").fetchone():
+        posters = [{"file": data / "media" / r["file"], "still": data / "media" / r["still"] if r["still"] else None,
+                    "designer": r["designer"], "title": r["title"], "url": r["url"]}
+                   for r in db.execute("SELECT * FROM posters WHERE status='ready' AND enabled=1 AND file IS NOT NULL "
+                                       "ORDER BY position, created_at")]
     s = build(rows, settings, data / "media", out, lambda r: app.in_afterglow(r, settings), not a.no_zip, print,
-              data / "branding" / "logo.png")
+              data / "branding" / "logo.png", posters)
     print(f"{s['posts']} posts in {time.time() - t:.0f} s: {out / 'afterglow'}"
           + (f" and {out / s['zip']} ({s['zip_bytes'] / 1048576:.1f} MB)" if s["zip"] else ""))
 

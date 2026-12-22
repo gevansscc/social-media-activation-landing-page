@@ -7,6 +7,8 @@
   const screenName = (params.get("name") || "").slice(0, 40);
   // ?sound=1 on screens with speakers: voice messages and video sound play there. Elsewhere the wall is silent.
   const SOUND = params.get("sound") === "1";
+  // ?posters=1 on the poster screens (the BrightSigns): the students' motion posters, between turns of the wall.
+  const POSTERS = params.get("posters") === "1";
   const fmtTime = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "";
   const shareWhat = () => {
     const k = ["photo"];
@@ -316,7 +318,7 @@
   }
 
   async function advance() {
-    if (busy || moment) return;
+    if (busy || moment || reelUp) return;
     busy = true;
     clearTimeout(timer);
     try {
@@ -504,6 +506,7 @@
     const prev = moment;
     moment = t;
     quietHero();
+    reelTick();                             // a moment comes before the posters too
     const inner = await buildMoment(t);
     if (moment !== t) return;               // replaced or ended while loading
     if (prev) cleanMoment(box);
@@ -537,7 +540,8 @@
     if (moment) return;                     // a new one began meanwhile
     cleanMoment(box);
     box.hidden = true; box.textContent = ""; box.getAnimations().forEach(a => a.cancel());
-    if (currentSlide) currentSlide.querySelectorAll("video").forEach(v => v.play().catch(() => {}));
+    reelTick();                             // back to the poster that's on now, if one is
+    if (currentSlide && !reelUp) currentSlide.querySelectorAll("video").forEach(v => v.play().catch(() => {}));
     advance();
   }
 
@@ -608,6 +612,132 @@
     }
   }
 
+  // ------------------------------------------------------------ the poster reel (?posters=1)
+  // The server plans the reel by its own clock, so every poster screen shows the same poster at the same
+  // moment, and the wall carries on between turns. Two video players: one plays, the other loads the next.
+  const reelBox = $("reel"), slots = Array.from(reelBox.querySelectorAll("video"));
+  let reelData = null, reelUp = false, reelKey = "", reelTimer = 0, reelShowing = "", reelSlot = null;
+  const PRELOAD_MS = 8000;
+  slots.forEach(v => { v.loop = true; v.muted = true; v._src = ""; });
+  // Invisible between posters, but never display:none: a hidden player doesn't get the next poster ready.
+  if (POSTERS) reelBox.hidden = false;
+
+  function setReel(r) {
+    const key = JSON.stringify(r);
+    if (key === setReel.last) return;
+    setReel.last = key;
+    reelData = r && r.segments && r.segments.length ? r : null;
+    reelTick();
+  }
+  const reelSegAt = t => reelData && reelData.segments.find(x => x.start <= t && (x.end == null || t < x.end)) || null;
+  const nextPosterSeg = t => reelData && reelData.segments.find(x => x.kind === "poster" && x.start > t) || null;
+  const activeSlot = () => slots.find(v => v.classList.contains("on")) || null;
+
+  function loadSlot(src, keep) {
+    const had = slots.find(v => v._src === src);
+    if (had) return had;
+    const v = slots.find(x => x !== keep) || slots[0];
+    v.classList.remove("on");
+    v.pause();
+    v._src = src;
+    v.src = src;
+    v.load();
+    return v;
+  }
+
+  function reelTick() {
+    clearTimeout(reelTimer);
+    if (!POSTERS) return;
+    const now = serverNow();
+    const seg = moment || !cfg || cfg.paused ? null : reelSegAt(now);
+    const p = seg && seg.kind === "poster" ? reelData.posters[seg.id] : null;
+    if (p && p.src) showPoster(seg, p); else hideReel();
+    if (!reelData) return;
+    const next = nextPosterSeg(now);
+    const busyLoading = reelSlot && !reelSlot.classList.contains("on");   // the poster due now is still loading
+    if (next && next.start - now < PRELOAD_MS && reelData.posters[next.id] && !busyLoading)
+      loadSlot(reelData.posters[next.id].src, reelSlot || activeSlot());  // ready to start on the dot
+    const times = [];
+    reelData.segments.forEach(x => { times.push(x.start); if (x.end != null) times.push(x.end); });
+    if (next) times.push(next.start - PRELOAD_MS);
+    // Wake just after the next change: a timer can fire a little early by this screen's estimate of the server's clock.
+    const at = Math.min.apply(null, times.filter(t => t > now));
+    if (isFinite(at)) reelTimer = setTimeout(reelTick, Math.max(20, Math.min(at - now + 40, 30000)));
+  }
+
+  function showPoster(seg, p) {
+    const key = seg.id + ":" + seg.start;
+    if (key === reelKey) return;
+    reelKey = key;
+    const v = reelSlot = loadSlot(p.src, activeSlot());
+    let done = false;
+    const go = () => {
+      if (done || reelKey !== key) return;
+      done = true;
+      clearTimeout(wait);
+      if (v.error) { hideReel(true); return; }             // a broken file: the wall instead, until the next poster
+      const late = (serverNow() - seg.start) / 1000;        // joined part-way (a reload, or after a moment): catch up
+      try { v.currentTime = late > 0.4 && v.duration > 0 && isFinite(v.duration) ? late % v.duration : 0; } catch (e) { /* not seekable yet */ }
+      v.play().catch(() => {});
+      v.classList.add("on");
+      slots.forEach(x => {
+        if (x === v) return;
+        x.classList.remove("on");
+        setTimeout(() => { if (!x.classList.contains("on")) x.pause(); }, 450);
+      });
+      reelShowing = seg.id;
+      credit(p);
+      setTimeout(reelTick, 50);                             // now load the next one
+      if (!reelUp) {
+        reelUp = true;
+        quietHero();
+        reelBox.getAnimations().forEach(a => a.cancel());
+        reelBox.classList.add("up");
+        reelBox.animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }],
+          { duration: 650, easing: "cubic-bezier(.75,0,.25,1)" });
+      }
+    };
+    const wait = setTimeout(go, 3000);                      // don't wait for ever on a slow file
+    if (v.readyState >= 2 || v.error) go();                 // loaded ahead: start on the dot
+    else ["loadeddata", "canplay", "error"].forEach(ev => v.addEventListener(ev, go, { once: true }));
+  }
+
+  function hideReel(keepKey) {
+    if (!keepKey) reelKey = "";
+    reelSlot = null;
+    if (!reelUp) return;
+    reelUp = false;
+    reelShowing = "";
+    $("rCredit").classList.remove("on");
+    reelBox.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450 }).finished.then(() => {
+      if (reelUp) return;
+      reelBox.classList.remove("up");
+      slots.forEach(v => { v.classList.remove("on"); v.pause(); });
+    }).catch(() => {});
+    if (!moment) {
+      if (currentSlide) currentSlide.querySelectorAll("video").forEach(v => v.play().catch(() => {}));
+      advance();
+    }
+  }
+
+  function credit(p) {
+    const box = $("rCredit");
+    const show = !!(reelData.credit && p.designer);
+    box.classList.remove("on");
+    box.hidden = !show;
+    if (!show) return;
+    $("rKicker").textContent = cfg ? cfg.title : "";
+    $("rName").textContent = p.designer;
+    $("rTitle").textContent = p.title || "";
+    const link = reelData.qr && p.url;
+    $("rLink").hidden = !link;
+    if (link) {
+      $("rQr").innerHTML = qrSvg(p.url, "#0c0c0c", "#ffffff");
+      $("rUrl").textContent = p.url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+    }
+    setTimeout(() => { if (reelUp) box.classList.add("on"); }, 700);
+  }
+
   // ------------------------------------------------------------ data
   function apply(data, fromCache) {
     cfg = data.config;
@@ -635,6 +765,7 @@
     renderThumbs();
 
     scheduleMoment(cfg.paused ? null : data.takeover || null);
+    if (POSTERS) setReel(cfg.paused ? null : data.reel || null);
 
     const currentGone = current && !ids.has(current);         // un-approved: take it down now
     const idle = !current && posts.length && !cfg.paused;
@@ -648,14 +779,14 @@
       const sent = Date.now();
       const headers = {
         "X-Screen-Name": screenName,
-        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : ""),
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : "") + (POSTERS ? ", posters" : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
-        "X-Screen-Showing": moment ? "moment" : current || "",
+        "X-Screen-Showing": moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || "",
       };
       if (lastTag && lastData) headers["If-None-Match"] = lastTag;
       // We revalidate ourselves rather than through the browser cache: on a 304, Chromium 87
       // (BrightSign) hands back the cached response with its OLD X-Server-Time, and moments start late.
-      const r = await fetch("/api/wall", { cache: "no-store", headers });
+      const r = await fetch(POSTERS ? "/api/wall?posters=1" : "/api/wall", { cache: "no-store", headers });
       if (r.status !== 304 && !r.ok) throw new Error(r.status);
       // Display Pis have no battery clock; trust the server's time for "5 min ago".
       // X-Server-Time is in milliseconds, so moments start together on every screen (to within the network delay).

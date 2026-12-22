@@ -264,6 +264,7 @@ The pages need nothing installed on a screen: any player with a modern web brows
 2. **Presentation:** make a presentation at the screen's resolution (1920×1080, or set **Display orientation: Portrait** for the vertical screens). Add an **HTML5** (web page) state with a **URL**:
    - landscape: `http://gradshow.internal/display/?name=BrightSign%201`
    - portrait: `http://gradshow.internal/display/?name=BrightSign%202&layout=portrait`
+   - portrait, also playing the students' motion posters (section 5, **The poster reel**): `http://gradshow.internal/display/?name=BrightSign%202&layout=portrait&posters=1`
 3. **In the HTML5 state's options:** turn on **local storage** (the wall keeps the latest posts, so it shows them straight after a reboot) and leave **mouse/touch** off. Leave the video options at their defaults (hardware video "HWZ" off), so the wall's captions and transitions draw over videos.
 4. **Sound:** leave `&sound=1` off unless that BrightSign is the one screen with speakers in its space.
 5. Publish it to the player, then check it appears under **Screens** in the admin page.
@@ -377,6 +378,33 @@ Choose how long (1, 5, 15 or 30 minutes, or until you end it) and click **Put it
 - Moments go to the walls (`/display/`), not the listening station.
 - If the wall is hidden (**Wall is hidden: resume**), bring it back before starting a moment.
 - Un-approving the post that's on every screen ends its moment straight away.
+
+### The poster reel: the students' motion posters
+
+The BrightSign screens can play the students' motion posters (MP4, 1080 × 1920), with turns of the live wall in between: for example three posters, then 30 seconds of the wall, then the next three. Every poster screen shows the same poster at the same moment, and you control it from the admin page instead of rebuilding a BrightSign schedule.
+
+**Set up the screens:** add `&posters=1` to the BrightSign's URL (section 3, B2). Only screens with it play posters; the projector and the Surface Hub carry on as before. Use it on the portrait screens: a portrait poster on a landscape screen is shown with black bars at the sides.
+
+**Add the posters:** click **Posters** (top right), then **Add posters…** and choose the files (several at once is fine).
+
+- **Best:** H.264 MP4, 1080 × 1920, 8–12 Mbps, no sound. Those play exactly as exported, in seconds.
+- Anything else (H.265/HEVC, ProRes, 4K, very high bit rates, a different shape) is converted to that, which takes a minute or two each on a Mac mini (much longer on a Pi). The row says what was done. Sound is always left out.
+- Up to 500 MB and 2 minutes each. Each poster plays once through per turn (a 15–20 second loop plays once), and anything under 4 seconds is shown for 4.
+- Type the **designer's name**, an optional **title** and an optional **portfolio link** on each row. They're saved as you leave each box.
+
+**In the dialog:**
+
+- **Play the poster reel** turns it on or off. **Posters per turn** and **the live wall for … seconds** set the mix (0 seconds: posters only).
+- **Designer's name on the poster** shows a credit along the bottom of each poster; **Portfolio QR code** adds a QR code to the link, if the row has one.
+- Drag rows by **⠿** to change the order. Untick **In the reel** to rest a poster without deleting it.
+- **Show next** puts a poster on next; **Hold** keeps one on until you click **Let it go** (good for an award or a speech); **Skip** moves on.
+- The box at the top says what's on the poster screens now and what's next.
+
+Every change reaches the screens about **7 seconds later**, all together, and never cuts into the poster that's playing in less than a few seconds. Moments (above) still come first: the posters stop for a moment and carry on after it. **Wall is hidden** hides the posters too.
+
+**Before the show, test one real poster on one player.** The files played on the BrightSigns before, but through the player's own video player; here the web page plays them (HWZ off, see section 3, B2), which uses the player's hardware differently. Watch a whole round on the screen: the poster should be smooth and the switch to the wall clean. If a poster stutters, re-export it at 8 Mbps (or let GradWall convert it: upload a ProRes or HEVC master).
+
+The posters are also in the afterglow (section 9), each with its designer's name, title and link, unless you untick **Include the poster reel** in **Settings › Afterglow**.
 
 ## 6. Where posts come from
 
@@ -556,6 +584,8 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 | A voice message shows the waveform but stays silent | It's on a silent screen, or the browser blocked autoplay. The kiosk allows it; a browser you opened yourself may not, so click once on the page. |
 | Guests can't record a voice message | Check **Allow voice messages** in Settings. Some phones' browsers can't open the recorder: use **choose a recording you already have**. |
 | The wall is blank or broken on a BrightSign | Update the player to the latest BrightSign OS 9. Open the URL on a laptop on the same Wi-Fi to rule out the network. Turn on local storage in the HTML5 state. |
+| A BrightSign doesn't play the posters | Its URL needs `&posters=1`, and **Play the poster reel** must be on (**Posters**). A poster in red in the list couldn't be used: the row says why. Under **Screens** the player shows `poster:…` while one is on. |
+| A poster upload stops with "too big" or a 413 error | Each poster can be up to 500 MB. On a shared machine or an older install, get the latest GradWall and run its setup again (the web server's upload limit for posters came with the poster reel). |
 | The Surface Hub has no **Leave a message** button | Open `https://gradshow.internal/listen/?booth=1` (with `https` and `?booth=1`). The yellow bar on the page says why: HTTPS missing, the booth or voice messages switched off in Settings, ffmpeg not installed, or the Hub isn't on the staff network. Testing on a laptop: open `http://localhost:8787/listen/?booth=1` (localhost, not the IP address). |
 | The booth says it can't use the microphone | IT needs to allow it (Edge policy *AudioCaptureAllowedUrls*), and Teams may be holding the microphone. Test before the show; the listening station works without the booth. |
 | Screens are slow to show new videos, or uploads crawl | See [docs/NETWORK-TRAFFIC.md](docs/NETWORK-TRAFFIC.md): wire the screens, cap each guest on the access point, lower **Largest video upload**. |
@@ -579,6 +609,7 @@ Either writes `afterglow/` and `afterglow-<hashtag>.zip` to `/opt/gradwall/data/
 
 ```
 server/app.py              backend: API, hashtag polling, SQLite, password check (standard library only)
+server/reel.py             the poster reel's timeline (what plays when, on every poster screen)
 server/afterglow.py        builds the afterglow archive site (also runs from the command line)
 server/afterglow_site/     the afterglow page's CSS and script
 web/display/               the wall (HTML/CSS/JS)
@@ -607,4 +638,5 @@ docs/NETWORK-TRAFFIC.md    how much traffic the show makes, and how to keep it f
 docs/SHARED-SERVER.md      running the server on a shared Ubuntu machine (e.g. a Mac mini)
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
 tests/test_host.py         tests: clock, backups and shut down, without root (python3 tests/test_host.py)
+tests/test_posters.py      tests: the poster reel's timeline, upload, conversion and controls (python3 tests/test_posters.py)
 ```

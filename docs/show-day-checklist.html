@@ -133,7 +133,7 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
       <li class="key"><div><b>HTTPS:</b> the show's CA installed on every device that opens the moderation page; padlock shows, no warning.
         <span class="sub">Certificate end date written in the key details above. If it runs out before the show, run <code>setup-https.sh</code> again.</span></div></li>
       <li><div><b>Surface Hub:</b> IT has turned on Edge, joined it to the staff Wi-Fi, and told you its sleep and session timeouts. For the booth: the show's CA installed and the microphone allowed for <code>https://gradshow.internal</code>.</div></li>
-      <li><div><b>BrightSign:</b> both presentations published (HTML5 state, local storage on), player OS updated.</div></li>
+      <li><div><b>BrightSign:</b> published (local storage on, <code>&amp;posters=1</code>), OS updated; posters named, one tested.</div></li>
       <li><div><b>Phone test at home:</b> one iPhone and one Android each send a photo, a video and a voice message.
         <span class="sub">On a Pi 2, time how long an iPhone video takes to appear in Pending.</span></div></li>
       <li><div><b>Moments planned</b> in the table on page 3, and a <b>full rehearsal</b> with every screen if you can get into the venue.</div></li>
@@ -185,8 +185,8 @@ th { font: 500 6.8pt/1.2 var(--mono); letter-spacing: .12em; text-transform: upp
       <thead><tr><th></th><th>Screen</th><th>Shows</th><th>Check</th><th>Signal</th></tr></thead>
       <tbody>
         <tr><td class="box"><i></i></td><td>Projector</td><td>Wall, <b>with sound</b></td><td>In <b>Screens</b> as "Projector"; speakers at a sensible level</td><td></td></tr>
-        <tr><td class="box"><i></i></td><td>BrightSign 1</td><td>Wall, silent</td><td>In <b>Screens</b>; shows posts, not a blank page</td><td></td></tr>
-        <tr><td class="box"><i></i></td><td>BrightSign 2</td><td>Wall, silent</td><td>In <b>Screens</b>; right way up (portrait or landscape)</td><td></td></tr>
+        <tr><td class="box"><i></i></td><td>BrightSign 1</td><td>Wall + posters, silent</td><td>In <b>Screens</b>; posts, then a poster, smooth</td><td></td></tr>
+        <tr><td class="box"><i></i></td><td>BrightSign 2</td><td>Wall + posters, silent</td><td>Right way up; same poster as BrightSign 1</td><td></td></tr>
         <tr><td class="box"><i></i></td><td>Surface Hub</td><td>Listening station + booth</td><td><b>Check by eye</b>: Edge, full screen, <code>https://gradshow.internal/listen/?booth=1</code></td><td>—</td></tr>
       </tbody>
     </table>
