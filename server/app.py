@@ -94,7 +94,7 @@ DEFAULT_SETTINGS = {
     "booth_on": True,           # the voice booth on the listening station (Surface Hub, /listen/?booth=1)
     "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     # The poster reel: the students' motion posters on the screens opened with ?posters=1 (the BrightSigns)
-    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": False},
+    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True},
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60, "max_video_mb": 200},

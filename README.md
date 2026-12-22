@@ -395,7 +395,7 @@ The BrightSign screens can play the students' motion posters (MP4, 1080 × 1920)
 **In the dialog:**
 
 - **Play the poster reel** turns it on or off. **Posters per turn** and **the live wall for … seconds** set the mix (0 seconds: posters only).
-- **Designer's name on the poster** shows a credit along the bottom of each poster; **Portfolio QR code** adds a QR code to the link, if the row has one.
+- **Designer's name on the poster** shows a credit along the bottom of each poster; **Portfolio QR code** (on unless you untick it) puts a QR code in the bottom corner of every poster that has a portfolio link, with "Scan: portfolio" above it and the address below, so guests can open the designer's work on their phone. It shows even without the name credit. The link must work from a guest's phone on mobile data or their own Wi-Fi: the upload Wi-Fi has no internet.
 - Drag rows by **⠿** to change the order. Untick **In the reel** to rest a poster without deleting it.
 - **Show next** puts a poster on next; **Hold** keeps one on until you click **Let it go** (good for an award or a speech); **Skip** moves on.
 - The box at the top says what's on the poster screens now and what's next.

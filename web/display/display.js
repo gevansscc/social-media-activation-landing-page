@@ -722,14 +722,16 @@
 
   function credit(p) {
     const box = $("rCredit");
-    const show = !!(reelData.credit && p.designer);
+    const who = !!(reelData.credit && p.designer);
+    const link = !!(reelData.qr && p.url);         // the QR code shows with or without the name
     box.classList.remove("on");
-    box.hidden = !show;
-    if (!show) return;
+    box.hidden = !(who || link);
+    box.classList.toggle("link-only", link && !who);
+    if (box.hidden) return;
+    $("rWho").hidden = !who;
     $("rKicker").textContent = cfg ? cfg.title : "";
-    $("rName").textContent = p.designer;
+    $("rName").textContent = p.designer || "";
     $("rTitle").textContent = p.title || "";
-    const link = reelData.qr && p.url;
     $("rLink").hidden = !link;
     if (link) {
       $("rQr").innerHTML = qrSvg(p.url, "#0c0c0c", "#ffffff");
