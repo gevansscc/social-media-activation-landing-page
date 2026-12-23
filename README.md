@@ -68,6 +68,8 @@ The screens sit 50–100 ft apart, on a private show network: **cabled to a swit
    └──────────────┴──────────────┴──────────────┘        └────────────────────┘
 ```
 
+**Network map** for this setup (Mac mini, wired screens, LAPN300): [docs/network-map.html](docs/network-map.html), with every device's address and the switch's port settings. Open it in a browser; it prints too.
+
 - People use **`http://gradshow.internal`**: the wall at `/display/`, moderation at `/admin/`. The server Pi's own DNS answers that name for everything on the show network; nothing outside the network can look it up. `http://10.42.0.1` always works as a fallback.
 - The screen Pis use the IP address (`10.42.0.1`) directly. Nobody reads their address bar, and skipping the name lookup removes one thing that could fail.
 - The admin laptop joins the staff Wi-Fi. It also gets internet through the server Pi, so "original ↗" links open, though it doesn't need internet to moderate.
