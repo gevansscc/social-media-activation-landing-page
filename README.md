@@ -373,6 +373,24 @@ Open `http://<pi>/admin/` on a laptop or tablet. The browser asks for a password
 - **Leave out of afterglow** (on cards under **On the wall**) keeps a post off the archive site without taking it off the wall (section 9). Cards say **✦ afterglow** if a post will go in, and **show only** if the guest asked for it not to be kept.
 - **Wall is live** (top right) is the panic button. One click hides every post and the wall shows only the title card. Click again to resume.
 
+### Moderating from anywhere: Tailscale
+
+To moderate from a phone on mobile data, or load posters and projector slides from home before load-in, publish GradWall to your own devices with [Tailscale](https://tailscale.com) (free for personal use). The show itself stays local: screens and guests use the show network exactly as before, and keep working if the internet goes down. Only devices signed in to your Tailscale account can reach the server; nothing is opened on the internet, the venue's network or your router.
+
+1. Make a Tailscale account (sign in with Google, Microsoft, GitHub or Apple). In its admin console, under **DNS**, turn on **MagicDNS** and **HTTPS Certificates**.
+2. On the GradWall server (Mac mini or server Pi), from the gradwall folder:
+   ```bash
+   sudo ./deploy/setup-tailscale.sh
+   ```
+   It installs Tailscale, prints a link to sign this machine in (open it on your laptop), and publishes GradWall. At the end it prints the address, e.g. `https://mac-mini.tail1234.ts.net/admin/`.
+3. Install Tailscale on your laptop and phone, and sign in with the same account. Open that address. The moderation password is still asked.
+
+- It's real HTTPS, so no certificate to install. Uploading posters and projector slides works the same as on site, just at the speed of your connection.
+- The server needs internet for this (it already does, for the hashtags). Tailscale makes its own way out, so no ports to open on the venue's network. Where the venue blocks it, Tailscale falls back to a slower relay: moderation is fine, big video uploads are better done on site.
+- Remote devices are treated as visitors, not as show screens: the voice booth stays closed to them.
+- `sudo ./deploy/setup-tailscale.sh --status` shows the address; `--remove` stops publishing GradWall (Tailscale stays installed; `sudo tailscale down` switches it off). After the show, remove the server from your Tailscale admin console if you won't use it again.
+- Keep the moderation password long, and don't sign anyone else's devices into your Tailscale account; to give a colleague access, use Tailscale's **Share** for this one machine.
+
 ### Moments: one thing on every screen at once
 
 **Moment** (top right) puts one thing on every wall screen together, for a set time or until you end it:
@@ -670,6 +688,7 @@ deploy/kiosk.sh            full-screen Chromium launcher (restarts the browser i
 deploy/setup-ap-network.sh server Pi: both networks through a Wi-Fi access point (recommended)
 deploy/setup-hotspot.sh    server Pi: show Wi-Fi from the Pi itself (small setups, Plan B)
 deploy/setup-https.sh      server Pi: HTTPS for the moderation page, with the show's own CA
+deploy/setup-tailscale.sh  server: moderate (and upload reels) from anywhere, privately, through Tailscale
 deploy/setup-display.sh    screen Pi: join the show network, open the wall (or listening station) at boot
 deploy/host/               runs as root on the server Pi: set the clock, USB backups, shut down (for the admin page)
 deploy/guest/              upload Wi-Fi: firewall, DHCP/DNS, upload-only nginx site, services, enable-guest.sh

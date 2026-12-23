@@ -160,6 +160,8 @@ Leave that window open, and open `http://localhost:8787/listen/?booth=1` on the 
 
 **HTTPS (optional):** `sudo /opt/gradwall/deploy/setup-https.sh`, as in README section 3, A4.
 
+**From anywhere (optional):** `sudo /opt/gradwall/deploy/setup-tailscale.sh` publishes GradWall to your own Tailscale devices only, with real HTTPS: moderate from your phone, or load posters and projector slides from home. See README section 5, "Moderating from anywhere". It works the same in home-only mode and at the show.
+
 ---
 
 ## Before each show (and after you've used the machine for other things)
