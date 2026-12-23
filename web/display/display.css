@@ -284,3 +284,9 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 .m-thanks { margin: 34px 0 0; font-size: 44px; color: var(--muted); }
 .confetti { position: absolute; inset: 0; pointer-events: none; }
 .confetti i { position: absolute; top: 0; display: block; }
+
+/* "Click anywhere to turn the sound on": a browser opened by hand, on a sound screen (?sound=1) */
+.sound-hint { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60; pointer-events: none;
+  padding: 12px 22px; border-radius: 999px; background: rgba(12, 12, 12, .88); color: #fff; border: 1px solid rgba(255, 255, 255, .25);
+  font: 600 18px/1.2 var(--sans); box-shadow: 0 6px 30px rgba(0, 0, 0, .5); }
+.sound-hint[hidden] { display: none; }

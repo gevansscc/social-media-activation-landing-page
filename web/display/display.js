@@ -7,6 +7,30 @@
   const screenName = (params.get("name") || "").slice(0, 40);
   // ?sound=1 on screens with speakers: voice messages and video sound play there. Elsewhere the wall is silent.
   const SOUND = params.get("sound") === "1";
+  // A browser opened by hand won't play sound until someone clicks the page once (the screen Pis' kiosk is
+  // started so that it can). When it refuses, the screen says so, and that one click turns the sound on.
+  let soundBlocked = false, soundHint = null;
+  function blockedSound() {
+    if (!SOUND || soundBlocked) return;
+    soundBlocked = true;
+    if (!soundHint) {
+      soundHint = document.createElement("div");
+      soundHint.className = "sound-hint";
+      soundHint.textContent = "Click anywhere to turn the sound on";
+      document.body.append(soundHint);
+    }
+    soundHint.hidden = false;
+  }
+  function unlockSound() {
+    if (!soundBlocked) return;
+    soundBlocked = false;
+    if (soundHint) soundHint.hidden = true;
+    // whatever should be playing with sound right now gets it
+    document.querySelectorAll("video").forEach(v => {
+      if (v._sound && !v.paused) { v.muted = false; v.play().catch(() => {}); }
+    });
+  }
+  ["pointerdown", "keydown", "touchstart"].forEach(ev => document.addEventListener(ev, unlockSound, true));
   // A reel between turns of the wall: ?posters=1 on the poster screens (the BrightSigns: the students' motion
   // posters), ?reel=projector on the projector (1920 x 1080 images and videos, with sound where ?sound=1).
   const REEL = ["posters", "projector"].includes(params.get("reel")) ? params.get("reel") :
@@ -348,8 +372,8 @@
       if (vid && isFinite(vid.duration)) ms = Math.max(ms, Math.min(vid.duration * 1000, 30000));
       if (vid && SOUND) {
         // Sound screens: start the clip from the top with its sound, once.
-        vid.currentTime = 0; vid.muted = false;
-        vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+        vid.currentTime = 0; vid.muted = false; vid._sound = true;
+        vid.play().catch(() => { blockedSound(); vid.muted = true; vid.play().catch(() => {}); });
       }
       const voice = slide.querySelector(".voice");
       if (voice) ms = await startVoice(voice, ms);
@@ -376,6 +400,7 @@
       await a.play();
       return Math.min(Math.max(a.duration * 1000 + 1200, 3000), 185000);
     } catch (_) {
+      blockedSound();
       return ms;  // the browser refused to play sound: show it silently
     }
   }
@@ -524,10 +549,10 @@
     if (vid) {
       vid.currentTime = 0;
       if (SOUND) {
-        vid.muted = false; vid.loop = false;
-        vid.onended = () => { vid.muted = true; vid.loop = true; vid.play().catch(() => {}); };   // sound once, then loop quietly
+        vid.muted = false; vid.loop = false; vid._sound = true;
+        vid.onended = () => { vid._sound = false; vid.muted = true; vid.loop = true; vid.play().catch(() => {}); };   // sound once, then loop quietly
       }
-      vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+      vid.play().catch(() => { if (vid._sound) blockedSound(); vid.muted = true; vid.play().catch(() => {}); });
     }
     const voice = box.querySelector(".voice");
     if (voice) startVoice(voice, 0);
@@ -689,9 +714,10 @@
       if (!isImg(v)) {
         const late = (serverNow() - seg.start) / 1000;      // joined part-way (a reload, or after a moment): catch up
         try { v.currentTime = late > 0.4 && v.duration > 0 && isFinite(v.duration) ? late % v.duration : 0; } catch (e) { /* not seekable yet */ }
-        v.muted = !(SOUND && p.audio);                       // the projector's videos keep their sound, on sound screens
-        v.loop = !(SOUND && p.audio);
-        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+        v._sound = SOUND && !!p.audio;                       // the projector's videos keep their sound, on sound screens
+        v.muted = !v._sound;
+        v.loop = !v._sound;
+        v.play().catch(() => { if (v._sound) blockedSound(); v.muted = true; v.play().catch(() => {}); });
       }
       v.classList.add("on");
       slots.forEach(x => {
