@@ -486,6 +486,7 @@
         el("td", "mono" + (/BLOCKED/.test(sc.layout || "") ? " blocked" : ""), [sc.layout, sc.size].filter(Boolean).join(" · ")),
         el("td", "mono", sc.ip));
       if (/BLOCKED/.test(sc.layout || "")) tr.children[3].title = "Opened in an ordinary browser: click that screen once, or run it in the kiosk";
+      ["Screen", "Status", "Showing now", "Layout", "Address"].forEach((t, i) => { tr.children[i].dataset.label = t; });
       tr.children[1].append(el("span", "dot" + (sc.online ? "" : " off"), sc.online ? "Live" : `Offline, last seen ${ago}`));
       body.append(tr);
     }
