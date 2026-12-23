@@ -42,6 +42,7 @@ python3 server/app.py --static
 Open <http://localhost:8787/display/> and <http://localhost:8787/admin/>.
 `--seed-demo` adds 8 sample posts (6 approved, 2 pending). To start clean later, delete the `data/` folder.
 Needs Python 3.8 or newer (`python3 --version`); nothing else to install.
+The guest upload page is <http://localhost:8787/submit/>, and the listening station <http://localhost:8787/listen/>. If a page shows `{"error":"Not found"}`, the server was started without `--static`: stop it (`Ctrl+C`) and start it again with `--static`.
 
 ## 2. The show network
 

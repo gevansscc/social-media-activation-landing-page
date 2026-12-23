@@ -2290,6 +2290,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/media/"):
                 return self.send_file(MEDIA_DIR, path[len("/media/"):])
             return self.send_file(WEB_DIR, path.lstrip("/"))
+        if not path.startswith(("/api/", "/media/")):
+            # Without --static the pages come from nginx; run on its own (a laptop demo), it needs --static.
+            raise ApiError(404, "Not found. This server was started without --static, so it serves only the API: "
+                                "for a laptop demo, stop it and start it with: python3 server/app.py --static")
         raise ApiError(404, "Not found")
 
     def send_file(self, base, rel):
