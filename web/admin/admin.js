@@ -483,7 +483,9 @@
       tr.append(
         el("td", null, sc.name),
         el("td", null), el("td", null, sc.online ? (sc.showing || "") : "-"),
-        el("td", "mono", [sc.layout, sc.size].filter(Boolean).join(" · ")), el("td", "mono", sc.ip));
+        el("td", "mono" + (/BLOCKED/.test(sc.layout || "") ? " blocked" : ""), [sc.layout, sc.size].filter(Boolean).join(" · ")),
+        el("td", "mono", sc.ip));
+      if (/BLOCKED/.test(sc.layout || "")) tr.children[3].title = "Opened in an ordinary browser: click that screen once, or run it in the kiosk";
       tr.children[1].append(el("span", "dot" + (sc.online ? "" : " off"), sc.online ? "Live" : `Offline, last seen ${ago}`));
       body.append(tr);
     }

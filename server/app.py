@@ -1915,7 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
         prev = SCREENS.get(key, {})
         SCREENS[key] = {
             "name": name, "ip": ip,
-            "layout": (h.get("X-Screen-Layout") or "")[:24],
+            "layout": (h.get("X-Screen-Layout") or "")[:80],
             "size": (h.get("X-Screen-Size") or "")[:20],
             "showing": (showing["author_handle"] or showing["author_name"] or "a post") if showing else
                        ("title card (wall hidden)" if not posts and get_settings()["paused"] else "waiting for posts" if not posts else ""),

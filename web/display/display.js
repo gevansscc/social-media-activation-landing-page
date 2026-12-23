@@ -821,7 +821,7 @@
       const sent = Date.now();
       const headers = {
         "X-Screen-Name": screenName,
-        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? ", sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" : "projector reel") : ""),
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : ", sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" : "projector reel") : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
         "X-Screen-Showing": moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || "",
       };
