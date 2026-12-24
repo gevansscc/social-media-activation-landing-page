@@ -138,6 +138,17 @@ Until Meta approves, the Instagram status in Settings shows a permissions error.
 
 ---
 
+### D. The students' own accounts (optional)
+
+GradWall can also read the students' own Instagram posts by username, with the same user ID and token (Meta's *Business Discovery*), and credit them with the student's @handle. It catches show posts that forgot the hashtag.
+
+- **What each student does:** switch their Instagram to a **Creator** account (Settings › Account type and tools › Switch to professional account › Creator) and keep it **public**. Nothing to install, no sign-in, nothing to approve. Personal and private accounts can't be read.
+- **Turn it on** in **Admin › Settings › Students' Instagram accounts**: paste the usernames (one per line; `@` and profile links are fine), set **Posts from** to the start of show week so old portfolio posts stay out (blank: the last 48 hours), and tick **Only posts with the show's hashtag** if you want it stricter. Untick the source to switch it off; the list is kept.
+- **Pace:** a few accounts are checked each time, in turn: with 26 students and a 60-second check, each account is looked at about every 13 minutes. That stays well inside Meta's hourly limit, next to the hashtag search.
+- **The status line** lists any account it can't read (misspelled, personal or private), so you know whom to ask.
+- Everything waits in Pending. A post found by both the hashtag and a student's account comes in once, with the student's name.
+- If the status says the request isn't allowed, your app needs Business Discovery approved too: add it to the App Review request (it uses `instagram_basic` and `pages_read_engagement`).
+
 ## 5. Test everything (a week before, and on the day)
 
 1. Set the hashtag to your **test** tag.

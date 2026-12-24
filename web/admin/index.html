@@ -299,6 +299,26 @@
       </fieldset>
 
       <fieldset>
+        <legend><label class="switch"><input type="checkbox" name="sources.students.enabled"> Students' Instagram accounts</label></legend>
+        <p class="hint">Reads the students' own posts by username, with the Instagram user ID and token above, and credits them
+          with their @handle. Their accounts must be <b>public Creator or Business accounts</b>; they don't install or sign in to anything.</p>
+        <p class="status" data-status-for="students"></p>
+        <label>Usernames <span class="hint">one per line (or comma separated); @ and profile links are fine</span>
+          <textarea name="sources.students.usernames" rows="6" placeholder="ana.design&#10;@leo_makes&#10;https://instagram.com/mira.studio" autocomplete="off" spellcheck="false"></textarea></label>
+        <label>Posts from <span class="hint">older posts are left out; blank: the last 48 hours</span>
+          <input name="sources.students.since" type="date" class="inline-date"></label>
+        <label class="switch"><input type="checkbox" name="sources.students.tag_only"> Only posts with the show's hashtag</label>
+        <details class="howto"><summary>How it works</summary><ol>
+          <li>Each student switches their Instagram to a <b>Creator</b> account (Settings › Account type and tools), and keeps it public.
+            Personal and private accounts can't be read; the status line above lists any it can't read.</li>
+          <li>A few accounts are checked each time, in turn (each about every 10–15 minutes with 26 students), to stay inside
+            Meta's hourly limit.</li>
+          <li>Everything still waits in Pending. A post found by both the hashtag and a student's account comes in once,
+            with the student's name.</li>
+        </ol></details>
+      </fieldset>
+
+      <fieldset>
         <legend><label class="switch"><input type="checkbox" name="sources.bluesky.enabled"> Bluesky</label></legend>
         <p class="status" data-status-for="bluesky"></p>
         <p class="kept" data-kept-for="bluesky" hidden><span></span> <button type="button" class="linkish">Let them come back</button></p>

@@ -105,6 +105,9 @@ DEFAULT_SETTINGS = {
         "mastodon": {"enabled": False, "instances": "mastodon.social"},
         "bluesky": {"enabled": False, "handle": "", "app_password": ""},
         "instagram": {"enabled": False, "user_id": "", "access_token": "", "graph_version": "v23.0"},
+        # The students' own Instagram accounts (public Business or Creator accounts), read with the Instagram
+        # user ID and token above through Meta's Business Discovery. Posts are credited with the student's @handle.
+        "students": {"enabled": False, "usernames": "", "since": "", "tag_only": False},
     },
 }
 SECRET_FIELDS = {("bluesky", "app_password"), ("instagram", "access_token")}
@@ -862,7 +865,102 @@ def fetch_instagram(cfg, tag):
     return out
 
 
-FETCHERS = {"mastodon": fetch_mastodon, "bluesky": fetch_bluesky, "instagram": fetch_instagram}
+STUDENTS_MAX = 60
+STUDENT_CALLS_PER_HOUR = 120     # Business Discovery requests per hour, leaving room for the hashtag search
+STUDENT_PROBLEMS = {}            # username -> why it can't be read (cleared when it reads fine again)
+_STUDENT_TURN = {"i": 0}
+STUDENT_DEFAULT_HOURS = 48       # no start date: posts from the last 48 hours
+
+
+def split_usernames(text):
+    """Usernames from a pasted list: one per line or comma separated; '@ana.design' and profile links work too."""
+    out = []
+    for raw in re.split(r"[\s,;]+", text or ""):
+        u = raw.strip()
+        m = re.search(r"instagram\.com/([A-Za-z0-9._]+)", u)
+        u = (m.group(1) if m else u).lstrip("@").strip("/").lower()
+        if u and u not in out:
+            out.append(u)
+    return out
+
+
+def student_since(cfg):
+    d = (cfg.get("since") or "").strip()
+    if d:
+        return d + "T00:00:00"     # compared as text with Instagram's "2026-05-01T18:00:00+0000"
+    return datetime.fromtimestamp(time.time() - STUDENT_DEFAULT_HOURS * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def fetch_students(cfg, tags):
+    """A few students' accounts per check (in turn), so 26 accounts stay well inside Meta's hourly limit."""
+    ig = get_settings()["sources"]["instagram"]
+    if not (ig.get("user_id") and ig.get("access_token")):
+        raise RuntimeError("Fill in the Instagram user ID and access token (in Instagram, above) first")
+    names = split_usernames(cfg.get("usernames"))
+    if not names:
+        raise RuntimeError("List the students' Instagram usernames")
+    per = max(1, round(STUDENT_CALLS_PER_HOUR * max(15, int(get_settings().get("poll_seconds") or 60)) / 3600))
+    start = _STUDENT_TURN["i"] % len(names)
+    turn = [names[(start + k) % len(names)] for k in range(min(per, len(names)))]
+    _STUDENT_TURN["i"] = start + len(turn)
+    base = f"https://graph.facebook.com/{ig.get('graph_version') or 'v23.0'}"
+    media = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{media_type,media_url,thumbnail_url}"
+    since = student_since(cfg)
+    out = []
+    for name in turn:
+        fields = f"business_discovery.username({name}){{username,name,profile_picture_url,media.limit(12){{{media}}}}}"
+        try:
+            res = http_json(f"{base}/{urllib.parse.quote(ig['user_id'])}?fields={urllib.parse.quote(fields)}"
+                            f"&access_token={urllib.parse.quote(ig['access_token'])}")
+        except Exception as e:  # noqa: BLE001 - one student's account must not stop the others
+            msg = str(e)
+            if "HTTP 400" in msg and ("business" in msg.lower() or "cannot be found" in msg.lower() or '"code":110' in msg):
+                msg = "not found, or a personal or private account"
+            STUDENT_PROBLEMS[name] = msg[:120]
+            continue
+        STUDENT_PROBLEMS.pop(name, None)
+        bd = res.get("business_discovery") or {}
+        handle = "@" + (bd.get("username") or name)
+        for m in (bd.get("media") or {}).get("data", []):
+            if (m.get("timestamp") or "") < since:
+                continue
+            caption = m.get("caption", "")
+            if cfg.get("tag_only") and not any(tag_in(caption, t) for t in tags):
+                continue
+            mtype, url, count = m.get("media_type"), m.get("media_url"), 1
+            if mtype == "CAROUSEL_ALBUM":
+                kids = (m.get("children") or {}).get("data", [])
+                count = len(kids)
+                if kids:
+                    mtype, url = kids[0].get("media_type"), kids[0].get("media_url")
+            out.append({
+                # the same id as the hashtag search would give, so a post found both ways comes in once
+                "source": "instagram", "source_id": m["id"],
+                "author_name": bd.get("name") or bd.get("username") or name, "author_handle": handle,
+                "author_avatar": bd.get("profile_picture_url", ""),
+                "text": caption, "permalink": m.get("permalink", ""),
+                "media_url": url, "media_type": "video" if mtype == "VIDEO" else "image", "media_count": count,
+                "created_at": m.get("timestamp"), "hashtag": next((t for t in tags if tag_in(caption, t)), "") or None,
+            })
+    # A post the hashtag search found first has no name (that API doesn't say who posted): credit it now.
+    with DB_LOCK:
+        DB.executemany("UPDATE posts SET author_name=?, author_handle=?, author_avatar=COALESCE(author_avatar, ?) "
+                       "WHERE id=? AND COALESCE(author_handle, '')=''",
+                       [(it["author_name"], it["author_handle"], it["author_avatar"], f"instagram:{it['source_id']}")
+                        for it in out])
+        DB.commit()
+    bad = [n for n in names if n in STUDENT_PROBLEMS]
+    note = f"{len(names)} accounts, checked {len(turn)} just now (each about every {max(1, round(len(names) / len(turn) * int(get_settings().get('poll_seconds') or 60) / 60))} min)"
+    SOURCE_WARNINGS["students"] = ([f"can't read {len(bad)}: " + ", ".join("@" + n for n in bad)] if bad else [])
+    SOURCE_NOTES["students"] = note
+    return out
+
+
+fetch_students.all_tags = True   # one call with every tag, not one call per tag
+SOURCE_NOTES = {}
+
+FETCHERS = {"mastodon": fetch_mastodon, "bluesky": fetch_bluesky, "instagram": fetch_instagram,
+            "students": fetch_students}
 POLL_NOW = threading.Event()
 
 
@@ -878,23 +976,28 @@ def poll_once():
             continue
         found = new = 0
         problems, seen = [], set()
-        for tag in tags:   # each tag on its own: one failing (e.g. unknown to Instagram) doesn't stop the others
-            try:
+        for tag in ([tags] if getattr(fn, "all_tags", False) else tags):   # each tag on its own: one failing
+            try:                                                           # doesn't stop the others
                 SOURCE_WARNINGS[name] = []
                 items = fn(cfg, tag)
+                if isinstance(tag, list):
+                    tag = tags[0]
                 for it in items:
                     it.setdefault("hashtag", tag)
                     seen.add(f"{it['source']}:{it['source_id']}")
                 n = sum(1 for it in items if ingest(it, settings))
                 found, new = found + len(items), new + n
-                problems += [(f"#{tag}: " if len(tags) > 1 else "") + w for w in SOURCE_WARNINGS.get(name) or []]
+                problems += [(f"#{tag}: " if len(tags) > 1 and not getattr(fn, "all_tags", False) else "") + w
+                             for w in SOURCE_WARNINGS.get(name) or []]
                 if n:
                     log(f"{name}: {n} new posts for #{tag}")
             except Exception as e:  # noqa: BLE001 - keep polling other tags and sources
                 problems.append((f"#{tag}: " if len(tags) > 1 else "") + str(e)[:300])
                 log(f"{name} failed for #{tag}: {e}")
         failed_all = len([p for p in problems if p]) >= len(tags) and not found
-        msg = f"{found} found, {new} new" + (f" ({len(tags)} tags)" if len(tags) > 1 else "")
+        msg = f"{found} found, {new} new" + (f" ({len(tags)} tags)" if len(tags) > 1 and name != "students" else "")
+        if SOURCE_NOTES.get(name):
+            msg = SOURCE_NOTES[name] + ": " + msg
         kept = deleted_among(seen)
         if kept:
             msg += f" · {kept} of them you deleted, so they're kept out"
@@ -2234,8 +2337,20 @@ class Handler(BaseHTTPRequestHandler):
                     continue  # blank secret field means "keep the saved one"
                 if (src, f) in SECRET_FIELDS and v == "__clear__":
                     v = ""
-                if f in ("enabled", "video", "video_sound", "audio"):
+                if f in ("enabled", "video", "video_sound", "audio", "tag_only"):
                     v = bool(v)
+                elif (src, f) == ("students", "usernames"):
+                    names = split_usernames(str(v))
+                    wrong = [n for n in names if not re.match(r"^[a-z0-9._]{1,30}$", n)]
+                    if wrong:
+                        raise ApiError(400, "These don't look like Instagram usernames: " + ", ".join(wrong[:5]))
+                    if len(names) > STUDENTS_MAX:
+                        raise ApiError(400, f"Up to {STUDENTS_MAX} student accounts")
+                    v = "\n".join(names)
+                elif (src, f) == ("students", "since"):
+                    v = str(v).strip()
+                    if v and not re.match(r"^\d{4}-\d{2}-\d{2}$", v):
+                        raise ApiError(400, "The start date must be a date, like 2026-05-01")
                 elif f == "max_video_mb":
                     try:
                         v = max(10, min(MAX_VIDEO_UPLOAD_BYTES // 1048576, int(v)))

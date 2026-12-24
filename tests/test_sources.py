@@ -306,5 +306,57 @@ class MoreTags(unittest.TestCase):
         finally:
             app.FETCHERS.clear(); app.FETCHERS.update(old)
 
+class Students(unittest.TestCase):
+    def test_students(self):
+        if app.DB is None:
+            app.db_init()
+        self.assertEqual(app.split_usernames("@Ana.Design, leo_makes\nhttps://www.instagram.com/mira.studio/ ana.design"),
+                         ["ana.design", "leo_makes", "mira.studio"])
+        media = lambda i, ts, cap: {"id": i, "caption": cap, "media_type": "IMAGE", "media_url": "https://cdn/x.jpg",
+                                    "permalink": "https://instagram.com/p/" + i, "timestamp": ts}
+        urls = []
+
+        def fake(url, **kw):
+            urls.append(url)
+            if "leo_makes" in url:
+                raise RuntimeError('HTTP 400 from graph.facebook.com: {"error":{"message":"Invalid user id","code":110}}')
+            return {"business_discovery": {"username": "ana.design", "name": "Ana Ruiz", "media": {"data": [
+                media("s1", "2026-05-02T18:00:00+0000", "Setting up my table #gradshow2026"),
+                media("s2", "2026-05-02T19:00:00+0000", "No tag on this one"),
+                media("old", "2025-01-01T10:00:00+0000", "old portfolio piece")]}}}
+        old_http, old_dl = app.http_json, app.download_media
+        app.http_json = fake
+        app.download_media = lambda url, key: (None, None)   # no network in tests
+        old = dict(app.FETCHERS)
+        app.FETCHERS.clear(); app.FETCHERS["students"] = app.fetch_students
+        try:
+            s = app.get_settings(); s.update(hashtag="gradshow2026", more_hashtags="", poll_seconds=60)
+            s["sources"]["instagram"].update(user_id="17840000", access_token="tok")
+            s["sources"]["students"].update(enabled=True, usernames="ana.design\nleo_makes", since="2026-05-01", tag_only=False)
+            app.save_settings(s)
+            # the hashtag search found s1 first, without a name
+            app.ingest({"source": "instagram", "source_id": "s1", "author_name": "", "author_handle": "", "text": "x",
+                        "permalink": "", "media_url": None, "media_type": "none", "media_count": 0,
+                        "created_at": "2026-05-02T18:00:00Z"}, app.get_settings(), fetch_media=False)
+            app.poll_once()
+            self.assertEqual(len(urls), 2)                                       # 2 accounts, 2 per check at 60 s
+            self.assertIn("business_discovery.username(ana.design)", app.urllib.parse.unquote(urls[0]))
+            row = lambda i: app.DB.execute("SELECT * FROM posts WHERE id=?", (i,)).fetchone()  # noqa: E731
+            self.assertEqual(row("instagram:s1")["author_handle"], "@ana.design")  # credited now
+            self.assertEqual(row("instagram:s2")["author_name"], "Ana Ruiz")
+            self.assertIsNone(row("instagram:old"))                               # before the start date
+            st = app.SOURCE_STATUS["students"]
+            self.assertFalse(st["ok"])
+            self.assertIn("can't read 1: @leo_makes", st["message"])
+            self.assertIn("2 accounts", st["message"])
+            # only posts with the hashtag
+            s = app.get_settings(); s["sources"]["students"]["tag_only"] = True; app.save_settings(s)
+            app.DB.execute("DELETE FROM posts WHERE id='instagram:s2'"); app.DB.commit()
+            app.poll_once()
+            self.assertIsNone(row("instagram:s2"))
+        finally:
+            app.http_json, app.download_media = old_http, old_dl
+            app.FETCHERS.clear(); app.FETCHERS.update(old)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
