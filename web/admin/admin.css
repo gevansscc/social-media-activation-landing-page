@@ -323,3 +323,4 @@ td.blocked { color: var(--warn); font-weight: 700; }
   .screens td::before { content: attr(data-label); font: 500 10px/1.8 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .screens td:empty::after { content: "-"; color: var(--muted); }
 }
+.meta .tag-from { color: var(--accent); }

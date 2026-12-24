@@ -242,5 +242,44 @@ class T(unittest.TestCase):
         self.assertEqual(app.takeover_admin()["label"], "The afterglow QR code")
 
 
+class MoreTags(unittest.TestCase):
+    def test_split_and_limit(self):
+        self.assertEqual(app.split_tags("#SCCGRD, gdshow26  #gd-show; sccgrd"), ["SCCGRD", "gdshow26", "gdshow"])
+        s = dict(app.DEFAULT_SETTINGS, hashtag="GradShow2026", more_hashtags="gradshow2026, SCCGRD")
+        self.assertEqual(app.search_tags(s), ["GradShow2026", "SCCGRD"])   # the main tag isn't searched twice
+
+    def test_poll_every_tag(self):
+        calls = []
+        post = lambda sid, tag: {"source": "mastodon", "source_id": sid, "author_name": "A", "author_handle": "@a",
+                                 "text": f"hi #{tag}", "permalink": "", "media_url": None, "media_type": "none",
+                                 "media_count": 0, "created_at": "2026-05-01T18:00:00Z"}
+
+        def fake(cfg, tag):
+            calls.append(tag)
+            if tag == "broken":
+                raise RuntimeError("Instagram has no hashtag #broken")
+            # "both" carries both tags, so both searches find it: it must come in once
+            return [post("m-" + tag, tag), post("both", tag)]
+        if app.DB is None:
+            app.db_init()
+        old = dict(app.FETCHERS)
+        app.FETCHERS.clear(); app.FETCHERS["mastodon"] = fake
+        try:
+            s = app.get_settings()
+            s.update(hashtag="mainTag", more_hashtags="extra, broken")
+            s["sources"]["mastodon"]["enabled"] = True
+            app.save_settings(s)
+            app.poll_once()
+        finally:
+            app.FETCHERS.clear(); app.FETCHERS.update(old)
+        self.assertEqual(calls, ["mainTag", "extra", "broken"])
+        rows = {r["source_id"]: r["hashtag"] for r in app.DB.execute("SELECT source_id, hashtag FROM posts WHERE source='mastodon'")}
+        self.assertEqual(rows.get("m-mainTag"), "mainTag")
+        self.assertEqual(rows.get("m-extra"), "extra")
+        self.assertEqual(rows.get("both"), "mainTag")                       # once, under the first tag that found it
+        st = app.SOURCE_STATUS["mastodon"]
+        self.assertFalse(st["ok"])
+        self.assertIn("3 new", st["message"]); self.assertIn("#broken: Instagram has no hashtag", st["message"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

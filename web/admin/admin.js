@@ -119,6 +119,8 @@
     if (tab === "all" || tab === "flagged") meta.append(el("span", "st st-" + p.status, p.status === "approved" ? "on wall" : p.status));
     const ag = agLabel(p);
     if (ag) { ag.title = p.archive_ok === 0 ? "The guest didn't want this kept after the show" : p.archive_hide ? "Left out of the afterglow" : "Goes in the afterglow"; meta.append(ag); }
+    if (p.hashtag && settings.hashtag && p.source !== "submit" && p.hashtag.toLowerCase() !== settings.hashtag.toLowerCase())
+      meta.append(el("span", "tag-from", "#" + p.hashtag));   // came in through one of the extra tags
     if (p.permalink) { const a = el("a", null, "original ↗"); a.href = p.permalink; a.target = "_blank"; a.rel = "noopener noreferrer"; meta.append(a); }
     b.append(meta);
     c.append(b);

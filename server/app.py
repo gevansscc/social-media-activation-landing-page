@@ -70,6 +70,7 @@ FFPROBE = shutil.which("ffprobe")
 DEFAULT_SETTINGS = {
     "title": "Graphic Design Grad Show 2026",
     "hashtag": "gradshow2026",
+    "more_hashtags": "",       # up to MORE_TAGS_MAX more tags to search (comma separated); the wall shows only "hashtag"
     "tagline": "Share the show",
     "accent": "#ff5a1f",
     "rotate_seconds": 9,
@@ -133,6 +134,29 @@ def norm_iso(value):
 
 def clean_tag(tag):
     return re.sub(r"[^\w]", "", (tag or "").lstrip("#"), flags=re.UNICODE)
+
+
+MORE_TAGS_MAX = 3   # each extra tag is one more request per source per check, and Instagram allows 30 tags a week
+
+
+def split_tags(text):
+    """'#GDGradShow26, sccgrd  #gdshow' -> ['GDGradShow26', 'sccgrd', 'gdshow'] (spaces, commas or #s between)."""
+    out = []
+    for t in re.split(r"[\s,;#]+", text or ""):
+        t = clean_tag(t)
+        if t and t.lower() not in [x.lower() for x in out]:
+            out.append(t)
+    return out
+
+
+def search_tags(settings):
+    """Every tag the sources check: the main one first, then the extra ones."""
+    main = clean_tag(settings.get("hashtag"))
+    tags = [main] if main else []
+    for t in split_tags(settings.get("more_hashtags")):
+        if t.lower() not in [x.lower() for x in tags]:
+            tags.append(t)
+    return tags
 
 
 def strip_html(s):
@@ -844,26 +868,35 @@ POLL_NOW = threading.Event()
 
 def poll_once():
     settings = get_settings()
-    tag = clean_tag(settings["hashtag"])
-    if not tag:
+    tags = search_tags(settings)
+    if not tags:
         return
     for name, fn in FETCHERS.items():
         cfg = settings["sources"].get(name, {})
         if not cfg.get("enabled"):
             SOURCE_STATUS.pop(name, None)
             continue
-        try:
-            SOURCE_WARNINGS[name] = []
-            items = fn(cfg, tag)
-            new = sum(1 for it in items if ingest(it, settings))
-            warn = SOURCE_WARNINGS.get(name) or []
-            SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": not warn, "new": new,
-                                   "message": f"{len(items)} found, {new} new" + ("; " + "; ".join(warn) if warn else "")}
-            if new:
-                log(f"{name}: {new} new posts for #{tag}")
-        except Exception as e:  # noqa: BLE001 - keep polling other sources
-            SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": False, "new": 0, "message": str(e)[:300]}
-            log(f"{name} failed: {e}")
+        found = new = 0
+        problems = []
+        for tag in tags:   # each tag on its own: one failing (e.g. unknown to Instagram) doesn't stop the others
+            try:
+                SOURCE_WARNINGS[name] = []
+                items = fn(cfg, tag)
+                for it in items:
+                    it.setdefault("hashtag", tag)
+                n = sum(1 for it in items if ingest(it, settings))
+                found, new = found + len(items), new + n
+                problems += [(f"#{tag}: " if len(tags) > 1 else "") + w for w in SOURCE_WARNINGS.get(name) or []]
+                if n:
+                    log(f"{name}: {n} new posts for #{tag}")
+            except Exception as e:  # noqa: BLE001 - keep polling other tags and sources
+                problems.append((f"#{tag}: " if len(tags) > 1 else "") + str(e)[:300])
+                log(f"{name} failed for #{tag}: {e}")
+        failed_all = len([p for p in problems if p]) >= len(tags) and not found
+        msg = f"{found} found, {new} new" + (f" ({len(tags)} tags)" if len(tags) > 1 else "")
+        if problems:
+            msg = "; ".join(problems)[:300] if failed_all else msg + "; " + "; ".join(problems)
+        SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": not problems, "new": new, "message": msg[:400]}
 
 
 def poller():
@@ -2159,6 +2192,11 @@ class Handler(BaseHTTPRequestHandler):
             if not tag:
                 raise ApiError(400, "Hashtag can only contain letters, numbers and _")
             cur["hashtag"] = tag
+        if "more_hashtags" in body:
+            more = [t for t in split_tags(str(body["more_hashtags"])) if t.lower() != cur["hashtag"].lower()]
+            if len(more) > MORE_TAGS_MAX:
+                raise ApiError(400, f"Up to {MORE_TAGS_MAX} more hashtags (each one is another search on every check)")
+            cur["more_hashtags"] = ", ".join(more)
         cur["guest_wifi_ssid"] = cur["guest_wifi_ssid"].strip()
         if len(cur["guest_wifi_ssid"].encode()) > 32:
             raise ApiError(400, "Wi-Fi names can be at most 32 characters")
@@ -2207,7 +2245,7 @@ class Handler(BaseHTTPRequestHandler):
                     v = str(v).strip()
                 cur["sources"][src][f] = v
         save_settings(cur)
-        if any(k in body for k in ("hashtag", "sources")):
+        if any(k in body for k in ("hashtag", "more_hashtags", "sources")):
             POLL_NOW.set()
         return self.send_json(admin_settings_payload())
 

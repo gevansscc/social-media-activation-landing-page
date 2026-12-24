@@ -36,6 +36,8 @@ Pick it early: it goes on posters, signage and the wall, and Instagram limits ho
 
 Set it in **Admin › Settings › Hashtag** (without the `#`). All connected apps switch to the new tag within a minute.
 
+**More than one tag.** If people also use another tag, such as the school's or last year's, list up to 3 more in **Settings › Also search**, separated by commas. Every app then checks each tag, the wall still shows only the main hashtag, and cards in the admin page that came in through an extra tag show it in orange. A post with two of the tags comes in once. Each extra tag is one more search on every check, and on Instagram it counts towards the 30 tags a week, so add them once and leave them.
+
 ---
 
 ## 2. Bluesky (0–10 minutes)
