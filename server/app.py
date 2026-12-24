@@ -877,13 +877,14 @@ def poll_once():
             SOURCE_STATUS.pop(name, None)
             continue
         found = new = 0
-        problems = []
+        problems, seen = [], set()
         for tag in tags:   # each tag on its own: one failing (e.g. unknown to Instagram) doesn't stop the others
             try:
                 SOURCE_WARNINGS[name] = []
                 items = fn(cfg, tag)
                 for it in items:
                     it.setdefault("hashtag", tag)
+                    seen.add(f"{it['source']}:{it['source_id']}")
                 n = sum(1 for it in items if ingest(it, settings))
                 found, new = found + len(items), new + n
                 problems += [(f"#{tag}: " if len(tags) > 1 else "") + w for w in SOURCE_WARNINGS.get(name) or []]
@@ -894,6 +895,9 @@ def poll_once():
                 log(f"{name} failed for #{tag}: {e}")
         failed_all = len([p for p in problems if p]) >= len(tags) and not found
         msg = f"{found} found, {new} new" + (f" ({len(tags)} tags)" if len(tags) > 1 else "")
+        kept = deleted_among(seen)
+        if kept:
+            msg += f" · {kept} of them you deleted, so they're kept out"
         if problems:
             msg = "; ".join(problems)[:300] if failed_all else msg + "; " + "; ".join(problems)
         SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": not problems, "new": new, "message": msg[:400]}
@@ -1690,6 +1694,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_bulk()
         if key == ("POST", "/api/admin/delete"):
             return self.api_delete()
+        if key == ("POST", "/api/admin/forget-deleted"):
+            n = forget_deleted((self.read_json().get("source") or None))
+            return self.send_json({"forgotten": n})
         if key == ("POST", "/api/admin/restore"):
             body = self.read_json()
             n = restore_posts(body.get("ids") or [])
@@ -2439,6 +2446,36 @@ def purge_deleted(force=False):
     return len(rows)
 
 
+SOCIAL_SOURCES = ("instagram", "bluesky", "mastodon")
+
+
+def deleted_among(ids):
+    """How many of these post ids were deleted by a moderator (kept out of Pending by their marker)."""
+    ids = list(ids)[:2000]
+    if not ids:
+        return 0
+    with DB_LOCK:
+        return DB.execute(f"SELECT COUNT(*) FROM posts WHERE status IN ('deleted', 'gone') AND id IN ({','.join('?' * len(ids))})",
+                          ids).fetchone()[0]
+
+
+def deleted_counts():
+    with DB_LOCK:
+        rows = DB.execute("SELECT source, COUNT(*) n FROM posts WHERE status='gone' GROUP BY source").fetchall()
+    return {r["source"]: r["n"] for r in rows if r["source"] in SOCIAL_SOURCES}
+
+
+def forget_deleted(source=None):
+    """Remove the markers of deleted hashtag posts, so the next check can bring them back to Pending if they're
+    still online. Guests' uploads can't come back: their only copy was wiped."""
+    srcs = [source] if source in SOCIAL_SOURCES else list(SOCIAL_SOURCES)
+    with DB_LOCK:
+        n = DB.execute(f"DELETE FROM posts WHERE status='gone' AND source IN ({','.join('?' * len(srcs))})", srcs).rowcount
+        DB.commit()
+    POLL_NOW.set()
+    return n
+
+
 def stats():
     with DB_LOCK:
         rows = DB.execute("SELECT status, COUNT(*) n FROM posts GROUP BY status").fetchall()
@@ -2469,6 +2506,7 @@ def admin_settings_payload():
     with DB_LOCK:
         blocked = [dict(r) for r in DB.execute("SELECT source, handle, created_at FROM blocked_authors ORDER BY created_at DESC")]
     return {"settings": masked, "source_status": SOURCE_STATUS, "blocked_authors": blocked, "stats": stats(),
+            "deleted_counts": deleted_counts(),
             "admin_password_set": bool(ADMIN_PASSWORD), "video_tools": video_tools()}
 
 

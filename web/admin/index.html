@@ -284,6 +284,7 @@
       <fieldset>
         <legend><label class="switch"><input type="checkbox" name="sources.instagram.enabled"> Instagram</label></legend>
         <p class="status" data-status-for="instagram"></p>
+        <p class="kept" data-kept-for="instagram" hidden><span></span> <button type="button" class="linkish">Let them come back</button></p>
         <label>Instagram user ID <span class="hint">the program's Business or Creator account</span><input name="sources.instagram.user_id"></label>
         <label>Access token <input name="sources.instagram.access_token" type="password" data-secret></label>
         <label>Graph API version <input name="sources.instagram.graph_version"></label>
@@ -300,6 +301,7 @@
       <fieldset>
         <legend><label class="switch"><input type="checkbox" name="sources.bluesky.enabled"> Bluesky</label></legend>
         <p class="status" data-status-for="bluesky"></p>
+        <p class="kept" data-kept-for="bluesky" hidden><span></span> <button type="button" class="linkish">Let them come back</button></p>
         <p class="hint">Optional: leave both blank to search without any account.</p>
         <label>Handle <input name="sources.bluesky.handle" placeholder="blank = no account"></label>
         <label>App password <input name="sources.bluesky.app_password" type="password" data-secret>
@@ -315,6 +317,7 @@
       <fieldset>
         <legend><label class="switch"><input type="checkbox" name="sources.mastodon.enabled"> Mastodon</label></legend>
         <p class="status" data-status-for="mastodon"></p>
+        <p class="kept" data-kept-for="mastodon" hidden><span></span> <button type="button" class="linkish">Let them come back</button></p>
         <label>Servers to search <span class="hint">comma separated</span>
           <input name="sources.mastodon.instances" placeholder="mastodon.social, mastodon.art"></label>
         <details class="howto"><summary>How to set up Mastodon</summary><ol>

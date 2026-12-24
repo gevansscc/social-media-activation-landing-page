@@ -527,6 +527,25 @@
     banner.textContent = problems.length ? "Source problem. " + problems.join(" · ") + " (see Settings)" : "";
   }
 
+  // Hashtag posts deleted here stay out of Pending (a marker remembers them). Let them come back if that was a mistake.
+  function renderKept(counts) {
+    document.querySelectorAll("[data-kept-for]").forEach(p => {
+      const src = p.dataset.keptFor, n = counts[src] || 0;
+      p.hidden = !n;
+      p.querySelector("span").textContent = `${n} ${n === 1 ? "post" : "posts"} you deleted ${n === 1 ? "is" : "are"} kept out of Pending.`;
+      p.querySelector("button").onclick = async () => {
+        if (!confirm(`Let the ${n} deleted ${SOURCE_LABEL[src] || src} ${n === 1 ? "post" : "posts"} come back?\n\nThe ones still online, ` +
+                     "with the hashtag, return to Pending at the next check (within a minute or so).")) return;
+        try {
+          const r = await api("/api/admin/forget-deleted", { source: src });
+          toast(`${r.forgotten} can come back: checking ${SOURCE_LABEL[src] || src} now`);
+          setTimeout(() => { loadSettings(true); load(); }, 8000);
+          loadSettings(true);
+        } catch (e) { toast(e.message, null, true); }
+      };
+    });
+  }
+
   function renderBlocked(list) {
     const ul = $("blockedList");
     ul.textContent = "";
@@ -549,6 +568,7 @@
       if (!statusOnly || $("drawer").hidden) fillForm();
       renderSourceStatus(data.source_status || {});
       renderBlocked(data.blocked_authors || []);
+      renderKept(data.deleted_counts || {});
       $("videoToolsNote").hidden = data.video_tools !== false;
     } catch (e) { toast(e.message, null, true); }
   }

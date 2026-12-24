@@ -281,5 +281,30 @@ class MoreTags(unittest.TestCase):
         self.assertFalse(st["ok"])
         self.assertIn("3 new", st["message"]); self.assertIn("#broken: Instagram has no hashtag", st["message"])
 
+    def test_deleted_kept_out_then_back(self):
+        if app.DB is None:
+            app.db_init()
+        item = lambda sid: {"source": "bluesky", "source_id": sid, "author_name": "B", "author_handle": "@b",
+                            "text": "#gradshow2026", "permalink": "", "media_url": None, "media_type": "none",
+                            "media_count": 0, "created_at": "2026-05-01T18:00:00Z"}
+        fake = lambda cfg, tag: [item("k1"), item("k2")]
+        old = dict(app.FETCHERS)
+        app.FETCHERS.clear(); app.FETCHERS["bluesky"] = fake
+        try:
+            s = app.get_settings(); s.update(hashtag="gradshow2026", more_hashtags="")
+            s["sources"]["bluesky"]["enabled"] = True; s["sources"]["mastodon"]["enabled"] = False
+            app.save_settings(s)
+            app.poll_once()
+            app.delete_posts(["bluesky:k1", "bluesky:k2"]); app.purge_deleted(force=True)
+            app.poll_once()
+            self.assertIn("2 found, 0 new · 2 of them you deleted", app.SOURCE_STATUS["bluesky"]["message"])
+            self.assertEqual(app.deleted_counts().get("bluesky"), 2)
+            self.assertEqual(app.forget_deleted("bluesky"), 2)
+            app.poll_once()
+            self.assertEqual(app.SOURCE_STATUS["bluesky"]["message"], "2 found, 2 new")
+            self.assertEqual(app.DB.execute("SELECT status FROM posts WHERE id='bluesky:k1'").fetchone()[0], "pending")
+        finally:
+            app.FETCHERS.clear(); app.FETCHERS.update(old)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
