@@ -327,6 +327,7 @@ class Students(unittest.TestCase):
         old_http, old_dl = app.http_json, app.download_media
         app.http_json = fake
         app.download_media = lambda url, key: (None, None)   # no network in tests
+        app._STUDENT_TURN["i"] = 0
         old = dict(app.FETCHERS)
         app.FETCHERS.clear(); app.FETCHERS["students"] = app.fetch_students
         try:
@@ -354,6 +355,36 @@ class Students(unittest.TestCase):
             app.DB.execute("DELETE FROM posts WHERE id='instagram:s2'"); app.DB.commit()
             app.poll_once()
             self.assertIsNone(row("instagram:s2"))
+        finally:
+            app.http_json, app.download_media = old_http, old_dl
+            app.FETCHERS.clear(); app.FETCHERS.update(old)
+
+    def test_instagram_video_without_file(self):
+        if app.DB is None:
+            app.db_init()
+        def fake(url, **kw):
+            if "ig_hashtag_search" in url:
+                return {"data": [{"id": "h1"}]}
+            if "recent_media" in url:
+                return {"data": [{"id": "rv1", "media_type": "VIDEO", "caption": "reel with music #gradshow2026",
+                                  "permalink": "https://instagram.com/reel/x", "timestamp": "2026-05-02T18:00:00+0000"}]}
+            return {"business_discovery": {"username": "ana.design", "media": {"data": [
+                {"id": "rv2", "media_type": "VIDEO", "thumbnail_url": "https://cdn/thumb.jpg", "caption": "my reel",
+                 "permalink": "p", "timestamp": "2026-05-02T19:00:00+0000"}]}}}
+        old_http, old_dl = app.http_json, app.download_media
+        app.http_json, app.download_media = fake, (lambda url, key: (None, None))
+        old = dict(app.FETCHERS)
+        app.FETCHERS.clear(); app.FETCHERS.update(instagram=app.fetch_instagram, students=app.fetch_students)
+        try:
+            s = app.get_settings(); s.update(hashtag="gradshow2026", more_hashtags="")
+            s["sources"]["instagram"].update(enabled=True, user_id="1", access_token="t")
+            s["sources"]["students"].update(enabled=True, usernames="ana.design", since="2026-05-01", tag_only=False)
+            app.save_settings(s)
+            app.poll_once()
+            self.assertIn("1 video without the video file", app.SOURCE_STATUS["instagram"]["message"])
+            self.assertIn("1 video without the video file", app.SOURCE_STATUS["students"]["message"])
+            r = app.DB.execute("SELECT media_type, media_url FROM posts WHERE id='instagram:rv2'").fetchone()
+            self.assertEqual((r["media_type"], r["media_url"]), ("image", "https://cdn/thumb.jpg"))   # its still frame
         finally:
             app.http_json, app.download_media = old_http, old_dl
             app.FETCHERS.clear(); app.FETCHERS.update(old)

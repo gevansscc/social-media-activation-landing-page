@@ -58,6 +58,7 @@ HOST_DIR = DATA_DIR / "host"                  # requests to, and answers from, d
 ADMIN_PASSWORD = os.environ.get("GRADWALL_ADMIN_PASSWORD", "")
 USER_AGENT = "GradWall/1.0 (+local grad show social wall)"
 MAX_MEDIA_BYTES = 40 * 1024 * 1024
+MAX_SOURCE_VIDEO_BYTES = 250 * 1024 * 1024   # a social network's video (Reels are often 50-150 MB): saved to disk, then converted
 MAX_BODY_BYTES = 16 * 1024 * 1024
 MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024   # keep in step with client_max_body_size in the nginx sites
 VIDEO_LONG_SIDE = 1280                        # converted videos are at most 1280 px on the long side (720p)
@@ -453,12 +454,22 @@ def fetch_video(item, key, max_seconds, sound=False):
             return None
         url = hls_best_variant(item["video_hls"])
         return video_job(convert_video, url, key, max_seconds, "https,tls,tcp,crypto,hls,file", sound)
-    raw, _ = http_request(item["media_url"], headers={"Accept": "*/*"}, timeout=60, max_bytes=MAX_MEDIA_BYTES)
-    if sniff_media(raw[:16])[1] != "video":
-        return None
     with tempfile.NamedTemporaryFile(dir=DATA_DIR, suffix=".download") as f:
-        f.write(raw)
+        req = urllib.request.Request(item["media_url"], headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+        size, head = 0, b""
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                head = head or chunk[:16]
+                size += len(chunk)
+                if size > MAX_SOURCE_VIDEO_BYTES:
+                    raise ValueError(f"video larger than {MAX_SOURCE_VIDEO_BYTES // 1048576} MB")
+                f.write(chunk)
         f.flush()
+        if sniff_media(head)[1] != "video":
+            return None
         return video_job(convert_video, f.name, key, max_seconds, "file", sound)
 
 
@@ -830,6 +841,7 @@ def fetch_bluesky(cfg, tag):
 
 
 _IG = {}
+IG_NO_VIDEO = set()   # Instagram videos Meta sent without the video file (often Reels with licensed music)
 
 
 def fetch_instagram(cfg, tag):
@@ -849,6 +861,8 @@ def fetch_instagram(cfg, tag):
     out = []
     for m in res.get("data", []):
         url, mtype, count = m.get("media_url"), m.get("media_type"), 1
+        if mtype == "VIDEO" and not url:
+            IG_NO_VIDEO.add(m["id"])
         if mtype == "CAROUSEL_ALBUM":
             kids = (m.get("children") or {}).get("data", [])
             count = len(kids)
@@ -927,12 +941,15 @@ def fetch_students(cfg, tags):
             caption = m.get("caption", "")
             if cfg.get("tag_only") and not any(tag_in(caption, t) for t in tags):
                 continue
-            mtype, url, count = m.get("media_type"), m.get("media_url"), 1
+            mtype, url, thumb, count = m.get("media_type"), m.get("media_url"), m.get("thumbnail_url"), 1
             if mtype == "CAROUSEL_ALBUM":
                 kids = (m.get("children") or {}).get("data", [])
                 count = len(kids)
                 if kids:
-                    mtype, url = kids[0].get("media_type"), kids[0].get("media_url")
+                    mtype, url, thumb = kids[0].get("media_type"), kids[0].get("media_url"), kids[0].get("thumbnail_url")
+            if mtype == "VIDEO" and not url:
+                IG_NO_VIDEO.add(m["id"])
+                url, mtype = thumb, "IMAGE"        # no video from Meta: show its still frame
             out.append({
                 # the same id as the hashtag search would give, so a post found both ways comes in once
                 "source": "instagram", "source_id": m["id"],
@@ -940,6 +957,7 @@ def fetch_students(cfg, tags):
                 "author_avatar": bd.get("profile_picture_url", ""),
                 "text": caption, "permalink": m.get("permalink", ""),
                 "media_url": url, "media_type": "video" if mtype == "VIDEO" else "image", "media_count": count,
+                "poster_url": thumb if mtype == "VIDEO" else None,   # if the video can't be converted, its still frame
                 "created_at": m.get("timestamp"), "hashtag": next((t for t in tags if tag_in(caption, t)), "") or None,
             })
     # A post the hashtag search found first has no name (that API doesn't say who posted): credit it now.
@@ -998,6 +1016,11 @@ def poll_once():
         msg = f"{found} found, {new} new" + (f" ({len(tags)} tags)" if len(tags) > 1 and name != "students" else "")
         if SOURCE_NOTES.get(name):
             msg = SOURCE_NOTES[name] + ": " + msg
+        if name in ("instagram", "students") and IG_NO_VIDEO:
+            no_video = len(IG_NO_VIDEO & {s.split(":", 1)[1] for s in seen})
+            if no_video:
+                msg += f" · {no_video} video{'s' if no_video != 1 else ''} without the video file (Instagram leaves it out, " \
+                       "often for Reels with licensed music): caption only"
         kept = deleted_among(seen)
         if kept:
             msg += f" · {kept} of them you deleted, so they're kept out"
