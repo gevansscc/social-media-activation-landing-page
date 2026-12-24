@@ -905,6 +905,29 @@ def student_since(cfg):
     return datetime.fromtimestamp(time.time() - STUDENT_DEFAULT_HOURS * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def meta_error_words(msg):
+    """Meta's error, in words a moderator can act on."""
+    code, text = None, msg
+    m = re.search(r"\{.*\}", msg, re.S)
+    if m:
+        try:
+            err = json.loads(m.group(0)).get("error") or {}
+            code, text = err.get("code"), err.get("error_user_msg") or err.get("message") or msg
+        except ValueError:
+            pass
+    low = (text or "").lower()
+    if code == 110 or "invalid user id" in low or "cannot find user" in low or "cannot be found" in low:
+        return "not found, or not a public Creator/Business account (check the spelling and the account type)"
+    if code == 190 or "access token" in low or "session has expired" in low:
+        return "the Instagram access token has expired or is wrong: make a new one (docs/SOCIAL-SETUP.md, 4 C)"
+    if code in (10, 200, 3) or "permission" in low or "not authorized" in low:
+        return ("your Meta app isn't allowed to read other accounts yet: Business Discovery needs instagram_basic "
+                f"and pages_read_engagement (App Review). Meta says: {text}"[:300])
+    if code in (4, 17, 32, 613) or "limit" in low:
+        return "Meta's request limit for now; it tries again by itself"
+    return f"Meta says: {text}"[:300]
+
+
 def fetch_students(cfg, tags):
     """A few students' accounts per check (in turn), so 26 accounts stay well inside Meta's hourly limit."""
     ig = get_settings()["sources"]["instagram"]
@@ -927,10 +950,7 @@ def fetch_students(cfg, tags):
             res = http_json(f"{base}/{urllib.parse.quote(ig['user_id'])}?fields={urllib.parse.quote(fields)}"
                             f"&access_token={urllib.parse.quote(ig['access_token'])}")
         except Exception as e:  # noqa: BLE001 - one student's account must not stop the others
-            msg = str(e)
-            if "HTTP 400" in msg and ("business" in msg.lower() or "cannot be found" in msg.lower() or '"code":110' in msg):
-                msg = "not found, or a personal or private account"
-            STUDENT_PROBLEMS[name] = msg[:120]
+            STUDENT_PROBLEMS[name] = meta_error_words(str(e))
             continue
         STUDENT_PROBLEMS.pop(name, None)
         bd = res.get("business_discovery") or {}
@@ -968,8 +988,11 @@ def fetch_students(cfg, tags):
                         for it in out])
         DB.commit()
     bad = [n for n in names if n in STUDENT_PROBLEMS]
+    why = {}
+    for n in bad:
+        why.setdefault(STUDENT_PROBLEMS[n], []).append("@" + n)
     note = f"{len(names)} accounts, checked {len(turn)} just now (each about every {max(1, round(len(names) / len(turn) * int(get_settings().get('poll_seconds') or 60) / 60))} min)"
-    SOURCE_WARNINGS["students"] = ([f"can't read {len(bad)}: " + ", ".join("@" + n for n in bad)] if bad else [])
+    SOURCE_WARNINGS["students"] = [f"can't read {', '.join(who)}: {reason}" for reason, who in why.items()]
     SOURCE_NOTES["students"] = note
     return out
 

@@ -348,7 +348,7 @@ class Students(unittest.TestCase):
             self.assertIsNone(row("instagram:old"))                               # before the start date
             st = app.SOURCE_STATUS["students"]
             self.assertFalse(st["ok"])
-            self.assertIn("can't read 1: @leo_makes", st["message"])
+            self.assertIn("can't read @leo_makes: not found, or not a public Creator/Business account", st["message"])
             self.assertIn("2 accounts", st["message"])
             # only posts with the hashtag
             s = app.get_settings(); s["sources"]["students"]["tag_only"] = True; app.save_settings(s)
@@ -388,6 +388,13 @@ class Students(unittest.TestCase):
         finally:
             app.http_json, app.download_media = old_http, old_dl
             app.FETCHERS.clear(); app.FETCHERS.update(old)
+
+    def test_meta_error_words(self):
+        e = lambda code, m: 'HTTP 400 from graph.facebook.com: {"error":{"message":"%s","code":%d}}' % (m, code)  # noqa: E731
+        self.assertIn("isn't allowed", app.meta_error_words(e(10, "(#10) Application does not have permission for this action")))
+        self.assertIn("expired", app.meta_error_words(e(190, "Error validating access token")))
+        self.assertIn("not found", app.meta_error_words(e(110, "Invalid user id")))
+        self.assertIn("Meta says: odd", app.meta_error_words(e(1, "odd")))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
