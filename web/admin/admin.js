@@ -774,6 +774,7 @@
     if (!rform.contains(document.activeElement)) {
       rform.elements.on.checked = !!set.on; rform.elements.credit.checked = !!set.credit; rform.elements.qr.checked = !!set.qr;
       rform.elements.sound.checked = set.sound !== false;
+      rform.elements.lanes.value = set.lanes || 1; rform.elements.videos.value = set.videos || 0;
       rform.elements.per_turn.value = set.per_turn; rform.elements.wall_seconds.value = set.wall_seconds;
     }
     // what's on now
@@ -931,9 +932,10 @@
 
   rform.addEventListener("change", async () => {
     const f = rform.elements;
-    if (!f.per_turn.checkValidity() || !f.wall_seconds.checkValidity()) return rform.reportValidity();
+    if (![f.per_turn, f.wall_seconds, f.lanes, f.videos].every(x => x.checkValidity())) return rform.reportValidity();
     const body = { on: f.on.checked, credit: f.credit.checked, qr: f.qr.checked, sound: f.sound.checked,
-      per_turn: Number(f.per_turn.value), wall_seconds: Number(f.wall_seconds.value) };
+      per_turn: Number(f.per_turn.value), wall_seconds: Number(f.wall_seconds.value),
+      lanes: Number(f.lanes.value), videos: Number(f.videos.value) };
     const wasOn = reelInfo && reelInfo.settings.on;
     try {
       renderPosters(await api(rq("/api/admin/reel"), body));
@@ -1009,6 +1011,8 @@
     $("reelOnLabel").textContent = " " + t.on;
     $("reelPerLabel").firstChild.textContent = t.per + " ";
     $("reelCreditLabel").textContent = " " + t.credit;
+    $("reelSoundLabel").textContent = rk === "projector" ? " Play the slides' sound" : " Play the posters' sound";
+    $("reelLanes").hidden = rk === "projector";
     $("posterAddLabel").textContent = t.add;
     $("reelFormats").textContent = t.formats;
     $("posterList").classList.toggle("wide", rk === "projector");     // 16:9 thumbnails

@@ -419,6 +419,8 @@ The BrightSign screens can play the students' motion posters (MP4, 1080 × 1920)
 
 - **Best:** H.264 MP4, 1080 × 1920, 8–12 Mbps, AAC sound. Those play exactly as exported, in seconds.
 - Anything else (H.265/HEVC, ProRes, 4K, very high bit rates, a different shape) is converted to that, which takes a minute or two each on a Mac mini (much longer on a Pi). The row says what was done.
+**Two screens, each with its own posters, and tagged videos on both together.** In the Posters dialog, set **Deal the posters out to 2 screens**, and end the second BrightSign's address in `&posters=2` instead of `&posters=1`. The posters are dealt out in order: screen 1 shows the 1st while screen 2 shows the 2nd, then the 3rd and the 4th, and so on. Each pair stays up as long as the longer of the two (the shorter one loops). Set **then 1 tagged video** (up to 3): after each turn of posters, both screens play the same approved video from the wall (a hashtag post or a guest upload) at the same moment, credited with the poster's name and hashtag, with sound on screens set up with sound. Then come the wall turns, which each screen plays on its own. The videos take turns, newest approved ones included; with none approved, their turn goes to the wall. For posters silent and the tagged videos with sound, switch **Play the posters' sound** off and end both addresses in `&sound=reel`: the two screens start the video together, so they play the same sound.
+
 - **Sound:** posters keep their sound (evened out to one loudness when converted; the row shows **♪ sound**). It plays on poster screens whose address ends in `&sound=reel` (the posters' sound only) or `&sound=1` (the wall's guest videos and voice messages too); others play silently. Both BrightSigns show the same poster at the same moment, so give sound to **one** of them, or both if they're far apart. **Play sound** in the Posters dialog mutes every screen's posters at once. Posters uploaded before this have no sound: upload them again.
 - Up to 500 MB and 2 minutes each. Each poster plays once through per turn (a 15–20 second loop plays once), and anything under 4 seconds is shown for 4.
 - Type the **designer's name**, an optional **title** and an optional **portfolio link** on each row. They're saved as you leave each box.
@@ -708,4 +710,5 @@ docs/SHARED-SERVER.md      running the server on a shared Ubuntu machine (e.g. a
 tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 tests/test_sources.py)
 tests/test_host.py         tests: clock, backups and shut down, without root (python3 tests/test_host.py)
 tests/test_posters.py      tests: the poster reel's timeline, upload, conversion and controls (python3 tests/test_posters.py)
+tests/test_reel_lanes.py   tests: each poster screen its own posters, tagged videos on all of them together
 ```

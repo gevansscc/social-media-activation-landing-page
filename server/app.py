@@ -97,9 +97,10 @@ DEFAULT_SETTINGS = {
     "booth_on": True,           # the voice booth on the listening station (Surface Hub, /listen/?booth=1)
     "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     # The poster reel: the students' motion posters on the screens opened with ?posters=1 (the BrightSigns)
-    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True, "sound": True},
+    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True, "sound": True, "lanes": 1, "videos": 0},
     # The projector reel: 1920 x 1080 images and videos on the screens opened with ?reel=projector
-    "reel_projector": {"on": False, "per_turn": 3, "wall_seconds": 60, "credit": True, "qr": True, "sound": True},
+    "reel_projector": {"on": False, "per_turn": 3, "wall_seconds": 60, "credit": True, "qr": True, "sound": True,
+                       "lanes": 1, "videos": 0},
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60, "max_video_mb": 200},
@@ -1425,7 +1426,48 @@ def reel_cycle(settings, rk="posters"):
         rows = DB.execute("SELECT id, seconds, kind FROM posters WHERE status='ready' AND enabled=1 AND reel=? "
                           "ORDER BY position, created_at", (rk,)).fetchall()
     return reel.build_cycle([(x["id"], x["seconds"] or (IMAGE_DEFAULT_SECONDS if x["kind"] == "image" else POSTER_DEFAULT_SECONDS))
-                             for x in rows], r.get("per_turn", 3), r.get("wall_seconds", 30))
+                             for x in rows], r.get("per_turn", 3), r.get("wall_seconds", 30),
+                            lanes=reel_lanes(r, rk), videos=int(r.get("videos") or 0),
+                            video_seconds=max_video_seconds(settings) + 1)
+
+
+def reel_lanes(r, rk):
+    return 1 if rk == "projector" else max(1, min(4, int(r.get("lanes") or 1)))
+
+
+# Tagged videos in the reel: every screen plays the same one, so the server picks it, once per turn, in rotation
+TAGGED_PICKS = {}
+TAGGED_LOCK = threading.Lock()
+
+
+def pick_tagged_video(rk, start):
+    """The approved video every screen of reel `rk` plays in the turn starting at `start` (None: none approved)."""
+    key = (rk, round(start, 3))
+    with TAGGED_LOCK:
+        if key in TAGGED_PICKS:
+            return TAGGED_PICKS[key]
+        with DB_LOCK:
+            ids = [x[0] for x in DB.execute(
+                "SELECT id FROM posts WHERE status='approved' AND media_type='video' AND media_local IS NOT NULL "
+                "ORDER BY created_at, id").fetchall()]
+        if not ids:
+            return None
+        last = TAGGED_PICKS.get((rk, "last"))
+        pid = ids[(ids.index(last) + 1) % len(ids)] if last in ids else ids[0]
+        TAGGED_PICKS[key] = TAGGED_PICKS[(rk, "last")] = pid
+        old = time.time() - 900
+        for k in [k for k in TAGGED_PICKS if k[1] != "last" and k[1] < old]:
+            del TAGGED_PICKS[k]
+        return pid
+
+
+def tagged_public(r):
+    p = public_post(r)
+    who = p["author_name"] or ("@" + p["author_handle"] if p["author_handle"] else "")
+    text = " ".join(p["text"].split())
+    return {"id": "v:" + r["id"], "src": p["media"], "still": p["poster"], "kind": "video", "audio": True, "tagged": True,
+            "designer": who, "title": text[:90] + ("…" if len(text) > 90 else ""), "url": "",
+            "kicker": "#" + r["hashtag"] if r["hashtag"] else ""}
 
 
 def reel_state(settings, rk="posters", now=None):
@@ -1467,20 +1509,37 @@ def posters_by_id(ids):
     return {r["id"]: r for r in rows}
 
 
-def reel_for_wall(settings, rk="posters"):
-    """What a reel's screens need: the next couple of minutes of the schedule, and the items in it."""
+def reel_for_wall(settings, rk="posters", lane=1):
+    """What a reel's screens need: the next couple of minutes of the schedule, and the items in it. `lane`: which
+    poster screen asks (&posters=2: the second), when each shows its own posters."""
     r = settings[REELS[rk]["settings"]]
     if not r.get("on") or settings["paused"]:
         return None
-    segs = reel.segments(reel_state(settings, rk), time.time(), horizon=120)
+    st = reel_state(settings, rk)
+    segs = reel.segments(st, time.time(), horizon=120)
     if not segs:
         return None
+    lanes = reel_lanes(r, rk)
+    lane = (max(1, int(lane)) - 1) % lanes
+    segs = [dict(x, id=reel.lane_id(st.get("cycle") or [], x, lane)) if lanes > 1 else x for x in segs]
+    for x in segs:
+        if x["kind"] == "video":                      # the same tagged video on every screen; none approved: the wall
+            pid = pick_tagged_video(rk, x["start"])
+            x.update(kind="poster", id="v:" + pid) if pid else x.update(kind="wall", id=None)
     rows = posters_by_id({x["id"] for x in segs if x["kind"] == "poster"})
+    tagged = {x["id"] for x in segs if x["kind"] == "poster" and str(x["id"]).startswith("v:")}
+    items = {pid: poster_public(row) for pid, row in rows.items()}
+    if tagged:
+        with DB_LOCK:
+            found = DB.execute(f"SELECT * FROM posts WHERE status='approved' AND media_local IS NOT NULL AND id IN "
+                               f"({','.join('?' * len(tagged))})", [t[2:] for t in tagged]).fetchall()
+        items.update({"v:" + row["id"]: tagged_public(row) for row in found})
     ms = lambda t: None if t is None else int(t * 1000)  # noqa: E731
     return {"name": rk, "credit": bool(r.get("credit", True)), "qr": bool(r.get("qr")), "sound": bool(r.get("sound", True)),
+            "lane": lane + 1, "lanes": lanes,
             "segments": [{"kind": x["kind"], "id": x["id"], "start": ms(x["start"]), "end": ms(x["end"])}
-                         for x in segs if x["kind"] == "wall" or x["id"] in rows],
-            "posters": {pid: poster_public(row) for pid, row in rows.items()}}
+                         for x in segs if x["kind"] == "wall" or x["id"] in items],
+            "posters": items}
 
 
 def reel_admin(settings, rk="posters"):
@@ -1495,6 +1554,9 @@ def reel_admin(settings, rk="posters"):
     rows = posters_by_id({x["id"] for x in segs if x["kind"] == "poster"})
 
     def label(x):
+        if x["kind"] == "video":
+            return {"kind": "video", "label": "A tagged video, on every screen together", "starts_in": round(x["start"] - now),
+                    "ends_in": round(x["end"] - now)}
         if x["kind"] == "wall":
             return {"kind": "wall", "label": "The live wall", "starts_in": round(x["start"] - now), "ends_in": round(x["end"] - now)}
         row = rows.get(x["id"])
@@ -2110,7 +2172,7 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("on", "credit", "qr", "sound"):
             if k in body:
                 r[k] = bool(body[k])
-        for k, lo, hi in (("per_turn", 1, 50), ("wall_seconds", 0, 600)):
+        for k, lo, hi in (("per_turn", 1, 50), ("wall_seconds", 0, 600), ("lanes", 1, 4), ("videos", 0, 3)):
             if k in body:
                 try:
                     r[k] = max(lo, min(hi, int(body[k])))
@@ -2162,9 +2224,11 @@ class Handler(BaseHTTPRequestHandler):
             posts = [public_post(r) for r in rows]
         takeover = None if s["paused"] else takeover_for_wall(current_takeover(s), s)
         out = {"config": cfg, "posts": posts, "total": total, "takeover": takeover}
-        rk = (qs.get("reel") or [""])[0] or ("posters" if (qs.get("posters") or [""])[0] == "1" else "")
-        if rk in REELS:          # a reel's screen: ?posters=1 (the BrightSigns) or ?reel=projector on the wall's address
-            out["reel"] = reel_for_wall(s, rk)
+        lane = (qs.get("lane") or qs.get("posters") or ["1"])[0]
+        lane = int(lane) if lane in ("1", "2", "3", "4") else 1
+        rk = (qs.get("reel") or [""])[0] or ("posters" if (qs.get("posters") or [""])[0] in ("1", "2", "3", "4") else "")
+        if rk in REELS:          # a reel's screen: ?posters=1 or 2 (the BrightSigns) or ?reel=projector on the wall's address
+            out["reel"] = reel_for_wall(s, rk, lane)
         self.record_screen(posts, takeover)
         return self.send_json(out, etag=True)
 

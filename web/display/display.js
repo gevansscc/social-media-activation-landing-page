@@ -34,8 +34,9 @@
   ["pointerdown", "keydown", "touchstart"].forEach(ev => document.addEventListener(ev, unlockSound, true));
   // A reel between turns of the wall: ?posters=1 on the poster screens (the BrightSigns: the students' motion
   // posters), ?reel=projector on the projector (1920 x 1080 images and videos, with sound where ?sound=1).
+  const LANE = /^[1-4]$/.test(params.get("posters") || "") ? params.get("posters") : "1";   // &posters=2: the second poster screen
   const REEL = ["posters", "projector"].includes(params.get("reel")) ? params.get("reel") :
-    params.get("posters") === "1" ? "posters" : "";
+    /^[1-4]$/.test(params.get("posters") || "") ? "posters" : "";
   const POSTERS = !!REEL;
   const fmtTime = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "";
   const shareWhat = () => {
@@ -715,9 +716,11 @@
       if (!isImg(v)) {
         const late = (serverNow() - seg.start) / 1000;      // joined part-way (a reload, or after a moment): catch up
         try { v.currentTime = late > 0.4 && v.duration > 0 && isFinite(v.duration) ? late % v.duration : 0; } catch (e) { /* not seekable yet */ }
-        v._sound = REEL_SOUND && !!p.audio && reelData.sound !== false;   // sound screens, and the reel's Play sound
+        // sound screens; a poster's only with the reel's Play sound on; a tagged video (every screen together) always
+        v._sound = REEL_SOUND && !!p.audio && (p.tagged || reelData.sound !== false);
         v.muted = !v._sound;
-        v.loop = !v._sound;
+        v.loop = !v._sound && !p.tagged;
+        v.onended = p.tagged ? () => { if (reelKey === key) hideReel(true); } : null;   // ended early: the wall
         v.play().catch(() => { if (v._sound) blockedSound(); v.muted = true; v.play().catch(() => {}); });
       }
       v.classList.add("on");
@@ -763,14 +766,14 @@
 
   function credit(p) {
     const box = $("rCredit");
-    const who = !!(reelData.credit && p.designer);
+    const who = !!((reelData.credit || p.tagged) && p.designer);
     const link = !!(reelData.qr && p.url);         // the QR code shows with or without the name
     box.classList.remove("on");
     box.hidden = !(who || link);
     box.classList.toggle("link-only", link && !who);
     if (box.hidden) return;
     $("rWho").hidden = !who;
-    $("rKicker").textContent = cfg ? cfg.title : "";
+    $("rKicker").textContent = p.kicker || (cfg ? cfg.title : "");
     $("rName").textContent = p.designer || "";
     $("rTitle").textContent = p.title || "";
     $("rLink").hidden = !link;
@@ -822,14 +825,14 @@
       const sent = Date.now();
       const headers = {
         "X-Screen-Name": screenName,
-        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (REEL_SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : SOUND ? ", sound on" : ", reel sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" : "projector reel") : ""),
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (REEL_SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : SOUND ? ", sound on" : ", reel sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" + (reelData && reelData.lanes > 1 ? " screen " + reelData.lane : "") : "projector reel") : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
         "X-Screen-Showing": moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || "",
       };
       if (lastTag && lastData) headers["If-None-Match"] = lastTag;
       // We revalidate ourselves rather than through the browser cache: on a 304, Chromium 87
       // (BrightSign) hands back the cached response with its OLD X-Server-Time, and moments start late.
-      const r = await fetch(REEL ? "/api/wall?reel=" + REEL : "/api/wall", { cache: "no-store", headers });
+      const r = await fetch(REEL ? "/api/wall?reel=" + REEL + "&lane=" + LANE : "/api/wall", { cache: "no-store", headers });
       if (r.status !== 304 && !r.ok) throw new Error(r.status);
       // Display Pis have no battery clock; trust the server's time for "5 min ago".
       // X-Server-Time is in milliseconds, so moments start together on every screen (to within the network delay).

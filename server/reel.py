@@ -8,7 +8,9 @@ order) never cut what the screens are already showing without warning: they take
 ahead, longer than the screens take to hear about them, and PRE holds what plays until then.
 
 State (stored as JSON):
-  cycle  [[kind, poster id or None, seconds], ...]   kind: "poster" or "wall"
+  cycle  [[kind, poster id or None, seconds(, [one poster id per screen])], ...]   kind: "poster", "video" or "wall"
+         With several screens (lanes), a poster entry is a slot: each screen shows its own poster in it, for as
+         long as the longest of them. A "video" entry is a tagged video every screen plays together.
   at     seconds since the epoch: when cycle[index] starts
   index  the cycle entry that starts at `at`
   pre    [segment, ...]: what plays before `at` (each {kind, id, i, start, end})
@@ -21,15 +23,36 @@ MIN_SECONDS = 4          # a poster shorter than this loops until it has had thi
 SLIVER = 2.5             # a segment cut shorter than this, not started yet, is left out
 
 
-def build_cycle(posters, per_turn, wall_seconds):
-    """posters: [(id, seconds)] in order. After every `per_turn` posters, `wall_seconds` of the live wall (0: none)."""
-    per_turn = max(1, int(per_turn))
+def build_cycle(posters, per_turn, wall_seconds, lanes=1, videos=0, video_seconds=21):
+    """posters: [(id, seconds)] in order. After every `per_turn` posters, `videos` tagged videos (every screen together,
+    up to `video_seconds` each), then `wall_seconds` of the live wall (0: none). With `lanes` screens, the posters are
+    dealt out in turn: screen 1 shows the 1st, screen 2 the 2nd at the same time, and so on."""
+    per_turn, lanes = max(1, int(per_turn)), max(1, int(lanes))
+    slots = []
+    for k in range(0, len(posters), lanes):
+        chunk = list(posters[k:k + lanes])
+        while lanes > 1 and len(chunk) < lanes:        # the last slot, short of posters: from the start again
+            chunk.append(posters[(k + len(chunk)) % len(posters)])
+        secs = round(max(MIN_SECONDS, max(float(x[1]) for x in chunk)), 3)
+        slots.append(["poster", chunk[0][0], secs] + ([[x[0] for x in chunk]] if lanes > 1 else []))
     cycle = []
-    for n, (pid, secs) in enumerate(posters, 1):
-        cycle.append(["poster", pid, round(max(MIN_SECONDS, float(secs)), 3)])
-        if wall_seconds and (n % per_turn == 0 or n == len(posters)):
-            cycle.append(["wall", None, float(wall_seconds)])
+    for n, slot in enumerate(slots, 1):
+        cycle.append(slot)
+        if n % per_turn == 0 or n == len(slots):
+            cycle += [["video", None, float(video_seconds)] for _ in range(max(0, int(videos)))]
+            if wall_seconds:
+                cycle.append(["wall", None, float(wall_seconds)])
     return cycle
+
+
+def lane_id(cycle, seg, lane):
+    """The poster screen number `lane` (0: the first) shows in this segment."""
+    i = seg.get("i")
+    if seg["kind"] == "poster" and i is not None and i < len(cycle):
+        c = cycle[i]
+        if c[0] == "poster" and len(c) > 3 and (c[1] == seg["id"] or seg["id"] in c[3]):
+            return c[3][lane % len(c[3])]
+    return seg["id"]
 
 
 def start(cycle, now, lead):
@@ -48,7 +71,7 @@ def segments(state, now, horizon=120, min_count=4):
         if now - t > 2 * total:                              # skip whole cycles (any rotation lasts `total`)
             t += (int((now - t) // total) - 1) * total
         while True:
-            kind, pid, secs = cycle[i]
+            kind, pid, secs = cycle[i][:3]
             end = t + secs
             if end > now:
                 out.append({"kind": kind, "id": pid, "i": i, "start": t, "end": end})
@@ -91,7 +114,8 @@ def _cut(state, now, lead):
 
 
 def _index_of(cycle, pid):
-    return next((n for n, c in enumerate(cycle) if c[0] == "poster" and c[1] == pid), None)
+    return next((n for n, c in enumerate(cycle) if c[0] == "poster" and (c[1] == pid or pid in (c[3] if len(c) > 3 else ()))),
+                None)
 
 
 def _after(old_cycle, seg, new_cycle):
