@@ -331,7 +331,7 @@ class Students(unittest.TestCase):
         old = dict(app.FETCHERS)
         app.FETCHERS.clear(); app.FETCHERS["students"] = app.fetch_students
         try:
-            s = app.get_settings(); s.update(hashtag="gradshow2026", more_hashtags="", poll_seconds=60)
+            s = app.get_settings(); s.update(hashtag="gradshow2026", more_hashtags="", poll_seconds=150)
             s["sources"]["instagram"].update(user_id="17840000", access_token="tok")
             s["sources"]["students"].update(enabled=True, usernames="ana.design\nleo_makes", since="2026-05-01", tag_only=False)
             app.save_settings(s)
@@ -340,7 +340,7 @@ class Students(unittest.TestCase):
                         "permalink": "", "media_url": None, "media_type": "none", "media_count": 0,
                         "created_at": "2026-05-02T18:00:00Z"}, app.get_settings(), fetch_media=False)
             app.poll_once()
-            self.assertEqual(len(urls), 2)                                       # 2 accounts, 2 per check at 60 s
+            self.assertEqual(len(urls), 2)                                       # 2 accounts, 2 per check at 150 s
             self.assertIn("business_discovery.username(ana.design)", app.urllib.parse.unquote(urls[0]))
             row = lambda i: app.DB.execute("SELECT * FROM posts WHERE id=?", (i,)).fetchone()  # noqa: E731
             self.assertEqual(row("instagram:s1")["author_handle"], "@ana.design")  # credited now
@@ -432,6 +432,49 @@ class VideoRetry(unittest.TestCase):
             self.assertIsNone(app.public_post(fake)["media"])
         finally:
             app.fetch_video, app.video_tools, app.download_media = old
+
+class InstagramPace(unittest.TestCase):
+    def test_rate_limit_pauses_and_pacing(self):
+        if app.DB is None:
+            app.db_init()
+        calls = []
+        limit = {"hit": True}
+
+        def fake(url, **kw):
+            calls.append(url)
+            if limit["hit"]:
+                raise RuntimeError('HTTP 403 from graph.facebook.com: {"error":{"message":"(#4) Application request limit '
+                                   'reached","code":4,"type":"OAuthException","is_transient":true}}')
+            if "ig_hashtag_search" in url:
+                return {"data": [{"id": "h"}]}
+            return {"data": []}
+        old_http = app.http_json
+        app.http_json = fake
+        old = dict(app.FETCHERS)
+        app.FETCHERS.clear(); app.FETCHERS["instagram"] = app.fetch_instagram
+        app.IG_PACE.update(pause_until=0.0, next={}); app._IG.clear()
+        try:
+            s = app.get_settings(); s.update(hashtag="one", more_hashtags="two, three")
+            s["sources"]["instagram"].update(enabled=True, user_id="1", access_token="t")
+            app.save_settings(s)
+            app.poll_once()
+            self.assertEqual(len(calls), 1)                              # stopped at the first refusal
+            st = app.SOURCE_STATUS["instagram"]["message"]
+            self.assertIn("request limit", st); self.assertNotIn("fbtrace", st); self.assertNotIn("{", st)
+            app.poll_once()
+            self.assertEqual(len(calls), 1)                              # paused: no requests
+            self.assertIn("paused until", app.SOURCE_STATUS["instagram"]["message"])
+            # after the pause: 3 tags are checked, then not again until their turn (3 tags: every 2 minutes)
+            limit["hit"] = False; app.IG_PACE.update(pause_until=0.0, next={})
+            app.poll_once(); n = len(calls)
+            self.assertEqual(n, 1 + 6)                                   # 3 x (search + recent media)
+            app.poll_once()
+            self.assertEqual(len(calls), n)
+            self.assertGreater(app.IG_PACE["next"]["instagram"] - app.time.time(), 100)
+        finally:
+            app.http_json = old_http
+            app.FETCHERS.clear(); app.FETCHERS.update(old)
+            app.IG_PACE.update(pause_until=0.0, next={})
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

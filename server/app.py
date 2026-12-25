@@ -932,7 +932,11 @@ def fetch_instagram(cfg, tag):
 
 
 STUDENTS_MAX = 60
-STUDENT_CALLS_PER_HOUR = 120     # Business Discovery requests per hour, leaving room for the hashtag search
+# Meta allows an app like this about 200 Instagram requests an hour, shared by everything below. GradWall stays at 140:
+IG_HASHTAG_CALLS_PER_HOUR = 90   # the hashtag search: 1 tag every minute, 3 tags each every 2 minutes, ...
+STUDENT_CALLS_PER_HOUR = 50      # Business Discovery: 26 students, each about every half hour
+IG_PAUSE_SECONDS = 20 * 60       # after Meta says "request limit reached": leave Instagram alone this long
+IG_PACE = {"pause_until": 0.0, "next": {}}
 STUDENT_PROBLEMS = {}            # username -> why it can't be read (cleared when it reads fine again)
 _STUDENT_TURN = {"i": 0}
 STUDENT_DEFAULT_HOURS = 48       # no start date: posts from the last 48 hours
@@ -955,6 +959,11 @@ def student_since(cfg):
     if d:
         return d + "T00:00:00"     # compared as text with Instagram's "2026-05-01T18:00:00+0000"
     return datetime.fromtimestamp(time.time() - STUDENT_DEFAULT_HOURS * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def is_rate_limit(msg):
+    m = re.search(r'"code":\s*(\d+)', msg)
+    return (m and int(m.group(1)) in (4, 17, 32, 613)) or "request limit" in msg.lower()
 
 
 def meta_error_words(msg):
@@ -1002,6 +1011,9 @@ def fetch_students(cfg, tags):
             res = http_json(f"{base}/{urllib.parse.quote(ig['user_id'])}?fields={urllib.parse.quote(fields)}"
                             f"&access_token={urllib.parse.quote(ig['access_token'])}")
         except Exception as e:  # noqa: BLE001 - one student's account must not stop the others
+            if is_rate_limit(str(e)):
+                IG_PACE["pause_until"] = time.time() + IG_PAUSE_SECONDS
+                break      # don't spend the rest of this round on refusals; the account isn't at fault
             STUDENT_PROBLEMS[name] = meta_error_words(str(e))
             continue
         STUDENT_PROBLEMS.pop(name, None)
@@ -1067,6 +1079,17 @@ def poll_once():
         if not cfg.get("enabled"):
             SOURCE_STATUS.pop(name, None)
             continue
+        ig = name in ("instagram", "students")
+        if ig and time.time() < IG_PACE["pause_until"]:
+            until = datetime.fromtimestamp(IG_PACE["pause_until"]).strftime("%H:%M")
+            SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": False, "new": 0,
+                                   "message": f"Meta's hourly request limit was reached: Instagram is paused until {until}, "
+                                              "then checks less often. Nothing to do."}
+            continue
+        if ig and time.time() < IG_PACE["next"].get(name, 0):
+            continue       # not this source's turn yet (it keeps its last status)
+        if name == "instagram":
+            IG_PACE["next"][name] = time.time() + 3600 * len(tags) / IG_HASHTAG_CALLS_PER_HOUR - 5
         found = new = 0
         problems, seen = [], set()
         for tag in ([tags] if getattr(fn, "all_tags", False) else tags):   # each tag on its own: one failing
@@ -1085,8 +1108,12 @@ def poll_once():
                 if n:
                     log(f"{name}: {n} new posts for #{tag}")
             except Exception as e:  # noqa: BLE001 - keep polling other tags and sources
-                problems.append((f"#{tag}: " if len(tags) > 1 else "") + str(e)[:300])
+                why = meta_error_words(str(e)) if ig and "graph.facebook.com" in str(e) else str(e)[:300]
+                problems.append((f"#{tag}: " if len(tags) > 1 else "") + why)
                 log(f"{name} failed for #{tag}: {e}")
+                if ig and is_rate_limit(str(e)):
+                    IG_PACE["pause_until"] = time.time() + IG_PAUSE_SECONDS
+                    break      # the other tags would be refused too
         failed_all = len([p for p in problems if p]) >= len(tags) and not found
         msg = f"{found} found, {new} new" + (f" ({len(tags)} tags)" if len(tags) > 1 and name != "students" else "")
         if SOURCE_NOTES.get(name):
@@ -1101,7 +1128,9 @@ def poll_once():
             msg += f" · {kept} of them you deleted, so they're kept out"
         if problems:
             msg = "; ".join(problems)[:300] if failed_all else msg + "; " + "; ".join(problems)
-        SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": not problems, "new": new, "message": msg[:400]}
+        if ig and time.time() < IG_PACE["pause_until"]:
+            msg += " · Meta's hourly request limit was reached: Instagram pauses for 20 minutes, then checks less often"
+        SOURCE_STATUS[name] = {"last_run": now_iso(), "ok": not problems, "new": new, "message": msg[:500]}
 
 
 def poller():
