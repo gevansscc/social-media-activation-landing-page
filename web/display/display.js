@@ -76,6 +76,7 @@
     const changed = !stage.classList.contains(want);
     stage.classList.toggle("portrait", p);
     stage.classList.toggle("landscape", !p);
+    stage.classList.toggle("no-blur", params.get("blur") === "0");   // &blur=0: plain panels, for a slow Pi
     const sw = p ? 1080 : 1920, sh = p ? 1920 : 1080;
     const k = Math.min(innerWidth / sw, innerHeight / sh);
     stage.style.transform = `translate(${(innerWidth - sw * k) / 2}px, ${(innerHeight - sh * k) / 2}px) scale(${k})`;
