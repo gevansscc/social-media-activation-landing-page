@@ -417,8 +417,9 @@ The BrightSign screens can play the students' motion posters (MP4, 1080 × 1920)
 
 **Add the posters:** click **Posters** (top right), then **Add posters…** and choose the files (several at once is fine).
 
-- **Best:** H.264 MP4, 1080 × 1920, 8–12 Mbps, no sound. Those play exactly as exported, in seconds.
-- Anything else (H.265/HEVC, ProRes, 4K, very high bit rates, a different shape) is converted to that, which takes a minute or two each on a Mac mini (much longer on a Pi). The row says what was done. Sound is always left out.
+- **Best:** H.264 MP4, 1080 × 1920, 8–12 Mbps, AAC sound. Those play exactly as exported, in seconds.
+- Anything else (H.265/HEVC, ProRes, 4K, very high bit rates, a different shape) is converted to that, which takes a minute or two each on a Mac mini (much longer on a Pi). The row says what was done.
+- **Sound:** posters keep their sound (evened out to one loudness when converted; the row shows **♪ sound**). It plays on poster screens whose address ends in `&sound=reel` (the posters' sound only) or `&sound=1` (the wall's guest videos and voice messages too); others play silently. Both BrightSigns show the same poster at the same moment, so give sound to **one** of them, or both if they're far apart. **Play sound** in the Posters dialog mutes every screen's posters at once. Posters uploaded before this have no sound: upload them again.
 - Up to 500 MB and 2 minutes each. Each poster plays once through per turn (a 15–20 second loop plays once), and anything under 4 seconds is shown for 4.
 - Type the **designer's name**, an optional **title** and an optional **portfolio link** on each row. They're saved as you leave each box.
 

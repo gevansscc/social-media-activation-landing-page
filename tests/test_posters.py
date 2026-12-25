@@ -138,12 +138,12 @@ class PosterApi(unittest.TestCase):
         a, b = d["posters"]
         self.assertEqual((a["status"], a["original_name"], a["width"], a["height"]), ("ready", "portrait.mp4", 1080, 1920))
         self.assertIn("Plays as uploaded", a["message"])
-        self.assertIn("Sound left out", a["message"])
+        self.assertIn("With sound", a["message"])
         self.assertAlmostEqual(a["seconds"], 3, delta=0.2)
         self.assertEqual((b["status"], b["original_name"], b["width"], b["height"]), ("ready", "wide one.mp4", 1080, 1920))
         self.assertIn("black bars", b["message"])
         info = app.ffprobe(str(app.MEDIA_DIR / f"poster-{a['id']}.mp4"))
-        self.assertFalse(any(s["codec_type"] == "audio" for s in info["streams"]))      # silent
+        self.assertTrue(any(s["codec_type"] == "audio" for s in info["streams"]))       # posters keep their sound
         self.assertTrue((app.MEDIA_DIR / f"poster-{a['id']}.jpg").is_file())
         self.assertFalse(list((Path(DATA) / "incoming").glob("*")))                    # uploads cleaned up
 

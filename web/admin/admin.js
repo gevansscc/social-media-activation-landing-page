@@ -726,9 +726,10 @@
       title: "Poster reel", btn: "postersBtn", screens: "the poster screens", item: "poster", items: "posters",
       intro: "The students' motion posters, on the screens opened with <code>?posters=1</code> (the BrightSigns). Every poster " +
         "screen shows the same poster at the same moment, with turns of the live wall in between. Moments still come first. " +
-        "Changes reach the screens in about 7 seconds.",
+        "Sound plays on poster screens set up with sound (<code>&amp;sound=reel</code>: the posters only, or " +
+        "<code>&amp;sound=1</code>: the wall's videos and voice messages too). Changes reach the screens in about 7 seconds.",
       on: "Play the poster reel", per: "Posters per turn", credit: "Designer's name on the poster", add: "Add posters…",
-      formats: "MP4 exports. Best: H.264, 1080 × 1920, 8–12 Mbps, no sound: those play exactly as exported. Anything else " +
+      formats: "MP4 exports. Best: H.264, 1080 × 1920, 8–12 Mbps, AAC sound: those play exactly as exported. Anything else " +
         "(H.265/HEVC, ProRes, 4K, very high bit rates, landscape) is converted, which takes a minute or two each. A still " +
         "poster (JPEG or PNG) works too. Drag the rows to change the order.",
     },
@@ -772,6 +773,7 @@
     // the settings form (not while someone is typing in it)
     if (!rform.contains(document.activeElement)) {
       rform.elements.on.checked = !!set.on; rform.elements.credit.checked = !!set.credit; rform.elements.qr.checked = !!set.qr;
+      rform.elements.sound.checked = set.sound !== false;
       rform.elements.per_turn.value = set.per_turn; rform.elements.wall_seconds.value = set.wall_seconds;
     }
     // what's on now
@@ -930,7 +932,7 @@
   rform.addEventListener("change", async () => {
     const f = rform.elements;
     if (!f.per_turn.checkValidity() || !f.wall_seconds.checkValidity()) return rform.reportValidity();
-    const body = { on: f.on.checked, credit: f.credit.checked, qr: f.qr.checked,
+    const body = { on: f.on.checked, credit: f.credit.checked, qr: f.qr.checked, sound: f.sound.checked,
       per_turn: Number(f.per_turn.value), wall_seconds: Number(f.wall_seconds.value) };
     const wasOn = reelInfo && reelInfo.settings.on;
     try {

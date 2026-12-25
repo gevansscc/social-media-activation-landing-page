@@ -6,12 +6,13 @@
   const forced = params.get("layout");
   const screenName = (params.get("name") || "").slice(0, 40);
   // ?sound=1 on screens with speakers: voice messages and video sound play there. Elsewhere the wall is silent.
-  const SOUND = params.get("sound") === "1";
+  const SOUND = params.get("sound") === "1";               // sound for everything: the wall's videos and voice messages too
+  const REEL_SOUND = SOUND || params.get("sound") === "reel";  // ?sound=reel: only the reel's posters or slides
   // A browser opened by hand won't play sound until someone clicks the page once (the screen Pis' kiosk is
   // started so that it can). When it refuses, the screen says so, and that one click turns the sound on.
   let soundBlocked = false, soundHint = null;
   function blockedSound() {
-    if (!SOUND || soundBlocked) return;
+    if (!REEL_SOUND || soundBlocked) return;
     soundBlocked = true;
     if (!soundHint) {
       soundHint = document.createElement("div");
@@ -714,7 +715,7 @@
       if (!isImg(v)) {
         const late = (serverNow() - seg.start) / 1000;      // joined part-way (a reload, or after a moment): catch up
         try { v.currentTime = late > 0.4 && v.duration > 0 && isFinite(v.duration) ? late % v.duration : 0; } catch (e) { /* not seekable yet */ }
-        v._sound = SOUND && !!p.audio;                       // the projector's videos keep their sound, on sound screens
+        v._sound = REEL_SOUND && !!p.audio && reelData.sound !== false;   // sound screens, and the reel's Play sound
         v.muted = !v._sound;
         v.loop = !v._sound;
         v.play().catch(() => { if (v._sound) blockedSound(); v.muted = true; v.play().catch(() => {}); });
@@ -821,7 +822,7 @@
       const sent = Date.now();
       const headers = {
         "X-Screen-Name": screenName,
-        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : ", sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" : "projector reel") : ""),
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (REEL_SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : SOUND ? ", sound on" : ", reel sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" : "projector reel") : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
         "X-Screen-Showing": moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || "",
       };

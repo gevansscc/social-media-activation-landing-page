@@ -97,9 +97,9 @@ DEFAULT_SETTINGS = {
     "booth_on": True,           # the voice booth on the listening station (Surface Hub, /listen/?booth=1)
     "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     # The poster reel: the students' motion posters on the screens opened with ?posters=1 (the BrightSigns)
-    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True},
+    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True, "sound": True},
     # The projector reel: 1920 x 1080 images and videos on the screens opened with ?reel=projector
-    "reel_projector": {"on": False, "per_turn": 3, "wall_seconds": 60, "credit": True, "qr": True},
+    "reel_projector": {"on": False, "per_turn": 3, "wall_seconds": 60, "credit": True, "qr": True, "sound": True},
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60, "max_video_mb": 200},
@@ -1209,7 +1209,7 @@ def process_upload(path, item):
 # ---------------------------------------------------------------- the reels: posters and the projector
 # Two reels, each managed in the admin page and played by its own screens, all together by the server's clock
 # (server/reel.py), with turns of the live wall in between:
-#   posters    the students' motion posters (1080 x 1920, silent) on the screens opened with ?posters=1 (BrightSigns)
+#   posters    the students' motion posters (1080 x 1920, with sound) on the screens opened with ?posters=1 (BrightSigns)
 #   projector  1920 x 1080 images and videos (with sound) on the screens opened with ?reel=projector
 # Uploads are checked and, if needed, converted so they play smoothly. Images are shown for a set time.
 
@@ -1221,7 +1221,7 @@ POSTER_DELETE_DELAY = 30                  # a deleted item's file stays this lon
 REEL_LEAD = 7                             # changes reach every screen before they happen (the walls poll every 5 s)
 REEL_LOCK = threading.Lock()
 REELS = {
-    "posters": {"w": 1080, "h": 1920, "ratio": "9:16", "sound": False, "copy_bps": 16_000_000, "maxrate": "12M",
+    "posters": {"w": 1080, "h": 1920, "ratio": "9:16", "sound": True, "copy_bps": 16_000_000, "maxrate": "12M",
                 "settings": "reel", "state": "reel", "item": "poster", "screens": "poster screens",
                 "title": "Poster reel"},
     # The projector is often a Pi: a little lighter, so it decodes 1080p smoothly. Sound plays on screens with ?sound=1.
@@ -1329,7 +1329,7 @@ def process_poster(path, pid, rk="posters", kind="video"):
         if dur > POSTER_MAX_SECONDS + 0.5:
             notes.append(f"Trimmed to {POSTER_MAX_SECONDS // 60} minutes.")
         if audio and not keep_sound:
-            notes.append("Sound left out (the poster screens are silent).")
+            notes.append("Sound left out.")
         elif keep_sound:
             notes.append("With sound (on the screens set up with sound).")
         cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
@@ -1477,7 +1477,7 @@ def reel_for_wall(settings, rk="posters"):
         return None
     rows = posters_by_id({x["id"] for x in segs if x["kind"] == "poster"})
     ms = lambda t: None if t is None else int(t * 1000)  # noqa: E731
-    return {"name": rk, "credit": bool(r.get("credit", True)), "qr": bool(r.get("qr")),
+    return {"name": rk, "credit": bool(r.get("credit", True)), "qr": bool(r.get("qr")), "sound": bool(r.get("sound", True)),
             "segments": [{"kind": x["kind"], "id": x["id"], "start": ms(x["start"]), "end": ms(x["end"])}
                          for x in segs if x["kind"] == "wall" or x["id"] in rows],
             "posters": {pid: poster_public(row) for pid, row in rows.items()}}
@@ -2107,7 +2107,7 @@ class Handler(BaseHTTPRequestHandler):
         c = REELS[rk]
         r = s[c["settings"]]
         was_on = bool(r.get("on"))
-        for k in ("on", "credit", "qr"):
+        for k in ("on", "credit", "qr", "sound"):
             if k in body:
                 r[k] = bool(body[k])
         for k, lo, hi in (("per_turn", 1, 50), ("wall_seconds", 0, 600)):
