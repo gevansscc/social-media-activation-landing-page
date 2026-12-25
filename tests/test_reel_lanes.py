@@ -65,5 +65,27 @@ class Lanes(unittest.TestCase):
         self.assertIn("wall", [x["kind"] for x in later["segments"]])
 
 
+class Progress(unittest.TestCase):
+    @unittest.skipUnless(app.video_tools(), "needs ffmpeg")
+    def test_percent_while_converting(self):
+        seen = []
+        out = os.path.join(os.environ["GRADWALL_DATA"], "p.mp4")
+        app.run_ffmpeg([app.FFMPEG, "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
+                        "-t", "6", "-c:v", "libx264", "-preset", "slow", out], 6, seen.append, 120)
+        self.assertTrue(seen and seen == sorted(seen) and max(seen) <= 99 and len(set(seen)) > 1)
+        with self.assertRaises(app.subprocess.CalledProcessError) as e:              # errors still come back with ffmpeg's words
+            app.run_ffmpeg([app.FFMPEG, "-nostdin", "-loglevel", "error", "-i", "/nonexistent.mp4", out], 6, seen.append, 120)
+        self.assertIn(b"nonexistent", e.exception.stderr)
+        # the wall's videos: the admin page sees the current one's percent
+        got = []
+        old = app.run_ffmpeg
+        app.run_ffmpeg = lambda cmd, secs, report, timeout: (report(50), got.append(app.VIDEO_JOBS["progress"]), old(cmd, secs, report, timeout))
+        try:
+            app.video_job(app.convert_video, out, "k1", 20)
+        finally:
+            app.run_ffmpeg = old
+        self.assertEqual(got, [50])
+        self.assertIsNone(app.VIDEO_JOBS["progress"])                         # cleared when done
+
 if __name__ == "__main__":
     unittest.main()

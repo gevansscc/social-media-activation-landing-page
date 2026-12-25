@@ -47,7 +47,8 @@
     const n = s.videos_processing || 0, busy = $("videoBusy");
     busy.hidden = !n;
     renderMoment(s.takeover);
-    busy.textContent = n ? `Getting ${n === 1 ? "an upload" : n + " uploads"} ready (video or voice message). ${n === 1 ? "It appears" : "They appear"} in Pending when done.` : "";
+    const pct = s.video_progress == null ? "" : ` (${n === 1 ? "" : "the current one: "}${s.video_progress}%)`;
+    busy.textContent = n ? `Getting ${n === 1 ? "an upload" : n + " uploads"} ready (video or voice message)${pct}. ${n === 1 ? "It appears" : "They appear"} in Pending when done.` : "";
   }
 
   function renderWallState() {
@@ -814,7 +815,7 @@
     for (const [id, row] of rows) if (!ids.has(id)) { row.remove(); rows.delete(id); }
     posterList.forEach((p, n) => {
       let row = rows.get(p.id);
-      const sig = [p.status, p.message, p.enabled, p.still, p.seconds].join("|");
+      const sig = [p.status, p.message, p.enabled, p.still, p.seconds, p.progress].join("|");
       if (!row || (row._sig !== sig && !row.contains(document.activeElement))) {
         const fresh = buildPosterRow(p);
         if (row) row.replaceWith(fresh);
@@ -860,7 +861,8 @@
       const lab = el("label", "p-secs-l"); lab.append(" · on screen for ", secs, " s ");
       meta.append(lab);
     }
-    if (p.status === "processing") meta.append(" · ", el("span", "busy", "Getting it ready for the screens…"));
+    if (p.status === "processing") meta.append(" · ", el("span", "busy", p.progress == null ? "Waiting its turn to be converted…" :
+      `Converting for the screens: ${p.progress}%`));
     else if (p.status === "failed") meta.append(" · ", el("span", "err", p.message || "Couldn't be used."));
     else if (p.message) meta.append(" · " + p.message);
     const live = el("span", "live", " · ON THE SCREENS NOW"); live.hidden = true; meta.append(live);

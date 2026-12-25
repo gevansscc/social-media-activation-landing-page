@@ -344,8 +344,11 @@ def convert_video(src, key, max_seconds, protocols="file", sound=False):
                 "-fpsmax", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                 "-profile:v", "high", "-level", "4.0", "-threads", "2"]
     cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
+    length = float((info.get("format") or {}).get("duration") or 0)
     try:
-        subprocess.run(cmd, capture_output=True, timeout=900, check=True, preexec_fn=nice)
+        VIDEO_JOBS["progress"] = 0
+        run_ffmpeg(cmd, min(length, max_seconds) if length > 0 else max_seconds,
+                   lambda pct: VIDEO_JOBS.__setitem__("progress", pct), 900)
         dur = float(ffprobe(str(tmp)).get("format", {}).get("duration") or 0)
         if dur < 0.2:
             raise ValueError("the converted video is empty")
@@ -419,13 +422,43 @@ def convert_audio(src, key, max_seconds, accent="#ff5a1f"):
     return out.name
 
 
+def run_ffmpeg(cmd, seconds, report, timeout):
+    """subprocess.run(cmd, check=True) for an ffmpeg command, calling report(percent) as it goes. `seconds`: how
+    long the output will be (what 100% is)."""
+    if not seconds or seconds <= 0:
+        return subprocess.run(cmd, capture_output=True, timeout=timeout, check=True, preexec_fn=nice)
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats"] + list(cmd[1:])
+    timed_out = []
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL, preexec_fn=nice)
+        killer = threading.Timer(timeout, lambda: (timed_out.append(1), p.kill()))
+        killer.start()
+        try:
+            for line in p.stdout:
+                k, _, v = line.decode("ascii", "replace").strip().partition("=")
+                if k in ("out_time_us", "out_time_ms") and v.isdigit():      # both are microseconds
+                    report(max(0, min(99, int(int(v) / 1e6 / seconds * 100))))
+            p.wait()
+        finally:
+            killer.cancel()
+            p.stdout.close()
+        if timed_out:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if p.returncode:
+            err.seek(0)
+            raise subprocess.CalledProcessError(p.returncode, cmd, stderr=err.read())
+
+
 def video_job(fn, *args):
     """Run fn while holding the one video slot, counting it so moderators can see what's in the works."""
     with VIDEO_JOBS_LOCK:
         VIDEO_JOBS["queued"] += 1
     try:
         with VIDEO_LOCK:
-            return fn(*args)
+            try:
+                return fn(*args)
+            finally:
+                VIDEO_JOBS["progress"] = None
     finally:
         with VIDEO_JOBS_LOCK:
             VIDEO_JOBS["queued"] -= 1
@@ -1251,7 +1284,7 @@ def poster_admin(r):
     out = poster_public(r)
     out.update(status=r["status"], message=r["message"], enabled=bool(r["enabled"]), position=r["position"],
                original_name=r["original_name"] or "", width=r["width"], height=r["height"], created_at=r["created_at"],
-               reel=r["reel"])
+               reel=r["reel"], progress=POSTER_PROGRESS.get(r["id"]))
     return out
 
 
@@ -1334,7 +1367,8 @@ def process_poster(path, pid, rk="posters", kind="video"):
         elif keep_sound:
             notes.append("With sound (on the screens set up with sound).")
         cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
-        subprocess.run(cmd, capture_output=True, timeout=3600, check=True, preexec_fn=nice)
+        POSTER_PROGRESS[pid] = 0
+        run_ffmpeg(cmd, min(dur, POSTER_MAX_SECONDS), lambda pct: POSTER_PROGRESS.__setitem__(pid, pct), 3600)
         got = ffprobe(str(tmp))
         seconds = float((got.get("format") or {}).get("duration") or 0)
         if seconds < 0.5:
@@ -1356,8 +1390,12 @@ def process_poster(path, pid, rk="posters", kind="video"):
     except (ValueError, OSError) as e:
         poster_update(pid, status="failed", message=str(e))
     finally:
+        POSTER_PROGRESS.pop(pid, None)
         path.unlink(missing_ok=True)
         tmp.unlink(missing_ok=True)
+
+
+POSTER_PROGRESS = {}    # poster id -> percent converted, while it's being converted (not yet: waiting its turn)
 
 
 def process_reel_image(path, pid, rk):
@@ -2826,7 +2864,8 @@ def stats():
     out = {"pending": 0, "approved": 0, "rejected": 0}
     out.update({r["status"]: r["n"] for r in rows if r["status"] in out})
     out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"],
-               videos_processing=VIDEO_JOBS["queued"], takeover=takeover_admin())
+               videos_processing=VIDEO_JOBS["queued"], video_progress=VIDEO_JOBS.get("progress"),
+               takeover=takeover_admin())
     return out
 
 
