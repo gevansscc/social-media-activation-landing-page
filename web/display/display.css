@@ -235,6 +235,7 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 /* landscape (the projector): name and title at the bottom left on a shade, the QR code (on its own dark card) at the
    bottom right */
 .landscape .r-credit { padding: 30px 56px; align-items: center; justify-content: space-between;
+  transform: translateY(100%); transition: transform .65s cubic-bezier(.2,.8,.2,1), opacity .35s;
   background: rgba(0,0,0,.7); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
 .landscape .r-credit.link-only { padding-top: 30px; }
 .landscape .r-who { max-width: 1100px; }
@@ -243,6 +244,8 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 .landscape .r-scan { grid-area: scan; align-self: end; text-align: right; }
 .landscape .r-url { grid-area: url; align-self: start; text-align: right; }
 .landscape .r-qr { grid-area: qr; width: 156px; height: 156px; }
+.landscape .r-credit.on { transform: none; }
+.landscape .r-credit:not(.on) { transition: transform .5s cubic-bezier(.6,0,.8,.4), opacity .5s .1s; }
 .no-blur .r-credit { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(0,0,0,.78); }
 
 /* ---------------------------------------------------------------- moments: the same thing on every screen */

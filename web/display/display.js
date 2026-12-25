@@ -765,11 +765,18 @@
     }
   }
 
+  let creditTurn = 0;
   function credit(p) {
     const box = $("rCredit");
+    const turn = ++creditTurn;
+    const wasUp = box.classList.contains("on") && !box.hidden;
+    box.classList.remove("on");                    // the old one goes (down, on a landscape screen) before the text changes
+    if (wasUp) { setTimeout(() => { if (turn === creditTurn) fillCredit(box, p, turn); }, 550); return; }
+    fillCredit(box, p, turn);
+  }
+  function fillCredit(box, p, turn) {
     const who = !!((reelData.credit || p.tagged) && p.designer);
     const link = !!(reelData.qr && p.url);         // the QR code shows with or without the name
-    box.classList.remove("on");
     box.hidden = !(who || link);
     box.classList.toggle("link-only", link && !who);
     if (box.hidden) return;
@@ -782,7 +789,7 @@
       $("rQr").innerHTML = qrSvg(p.url, "#0c0c0c", "#ffffff");
       $("rUrl").textContent = p.url.replace(/^https?:\/\//, "").replace(/\/$/, "");
     }
-    setTimeout(() => { if (reelUp) box.classList.add("on"); }, 700);
+    setTimeout(() => { if (reelUp && turn === creditTurn) box.classList.add("on"); }, 700);
   }
 
   // ------------------------------------------------------------ data
