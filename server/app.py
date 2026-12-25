@@ -551,6 +551,8 @@ def db_init():
             DB.execute("ALTER TABLE posts ADD COLUMN prev_status TEXT")
         if "deleted_ts" not in cols:
             DB.execute("ALTER TABLE posts ADD COLUMN deleted_ts REAL")
+        if "media_error" not in cols:
+            DB.execute("ALTER TABLE posts ADD COLUMN media_error TEXT")   # why a source's video couldn't be saved
         DB.execute("UPDATE posters SET status='failed', message='The server restarted while getting it ready. Upload it again.' "
                    "WHERE status='processing'")
         DB.commit()
@@ -594,7 +596,8 @@ def public_post(r):
     media = None
     if r["media_local"]:
         media = "/media/" + r["media_local"]
-    elif r["media_url"]:
+    elif r["media_url"] and r["media_type"] == "image" and r["source"] != "instagram":
+        # a photo that couldn't be saved: its link (Instagram's links expire and won't load on other sites)
         media = r["media_url"]
     poster = None   # video: still frame (.jpg); voice message: animated waveform (.gif)
     if r["media_local"] and r["media_type"] in ("video", "audio"):
@@ -616,6 +619,7 @@ def admin_post(r):
         "permalink": r["permalink"] or "", "hashtag": r["hashtag"] or "", "author_avatar": r["author_avatar"] or "",
         "fetched_at": r["fetched_at"], "moderated_at": r["moderated_at"], "media_remote": r["media_url"] or "",
         "archive_ok": r["archive_ok"], "archive_hide": bool(r["archive_hide"]),
+        "media_error": r["media_error"] or "",
     })
     return p
 
@@ -642,10 +646,57 @@ def post_exists(pid):
         return DB.execute("SELECT 1 FROM posts WHERE id=?", (pid,)).fetchone() is not None
 
 
+VIDEO_RETRIES = {}     # post id -> attempts so far, for source videos that couldn't be saved
+VIDEO_RETRY_MAX = 3
+
+
+def is_source_video(item):
+    return bool(item.get("video_hls") or (item.get("media_url") and item.get("media_type") == "video"))
+
+
+def save_source_video(item, pid, settings):
+    """(file name, None) if the video was saved and converted, else (None, why)."""
+    if not video_tools():
+        return None, "ffmpeg isn't installed on the server"
+    try:
+        name = fetch_video(item, pid, max_video_seconds(settings),
+                           bool(settings["sources"]["submit"].get("video_sound", True)))
+        return (name, None) if name else (None, "the link didn't give a video file")
+    except Exception as e:  # noqa: BLE001
+        msg = str(e)
+        if "HTTP Error 403" in msg or "HTTP Error 410" in msg or "expired" in msg.lower():
+            msg = "the video link had expired or was refused (" + msg[:80] + ")"
+        log(f"video failed for {pid}: {msg}")
+        return None, msg[:240]
+
+
+def retry_video(pid, item, settings):
+    """A post already here whose video wasn't saved: try again with the fresh link from this check, a few times."""
+    with DB_LOCK:
+        row = DB.execute("SELECT media_error, status FROM posts WHERE id=?", (pid,)).fetchone()
+    if not row or not row["media_error"] or row["status"] not in ("pending", "approved") or not is_source_video(item):
+        return
+    n = VIDEO_RETRIES.get(pid, 0)
+    if n >= VIDEO_RETRY_MAX:
+        return
+    VIDEO_RETRIES[pid] = n + 1
+    name, why = save_source_video(item, pid, settings)
+    with DB_LOCK:
+        if name:
+            DB.execute("UPDATE posts SET media_local=?, media_type='video', media_error=NULL WHERE id=?", (name, pid))
+            log(f"video saved for {pid} on try {n + 2}")
+        else:
+            DB.execute("UPDATE posts SET media_error=? WHERE id=?",
+                       (f"{why} (tried {n + 2} times" + (", gave up)" if n + 1 >= VIDEO_RETRY_MAX else ", trying again)"), pid))
+        DB.commit()
+
+
 def ingest(item, settings, fetch_media=True):
     """Insert a normalized post from a source. Returns True if new."""
     pid = f"{item['source']}:{item['source_id']}"
     if post_exists(pid):
+        if fetch_media:
+            retry_video(pid, item, settings)
         return False
     status, flagged, reasons = "pending", 0, []
     if item.get("flag_reason"):
@@ -658,22 +709,23 @@ def ingest(item, settings, fetch_media=True):
     if is_blocked(item["source"], item.get("author_handle")):
         status = "rejected"
         reasons.append("author is blocked")
-    media_local, media_type = None, item.get("media_type", "none")
+    media_local, media_type, media_error = None, item.get("media_type", "none"), None
     if item.get("media_local"):
         media_local = item["media_local"]
-    elif fetch_media and status != "rejected" and video_tools() and (item.get("video_hls") or (
-            item.get("media_url") and media_type == "video")):
-        try:
-            media_local = fetch_video(item, pid, max_video_seconds(settings),
-                                      bool(settings["sources"]["submit"].get("video_sound", True)))
-            if media_local:
-                media_type = "video"
-        except Exception as e:  # noqa: BLE001 - fall back to the still image / remote file below
-            log(f"video failed for {pid}: {e}")
-        if not media_local and item.get("media_url"):
-            media_local, kind = download_media(item.get("poster_url") or item["media_url"], pid)
-            if kind:
-                media_type = kind
+    elif fetch_media and status != "rejected" and is_source_video(item):
+        media_local, media_error = save_source_video(item, pid, settings)
+        if media_local:
+            media_type = "video"
+        else:
+            # Not the raw video (if it couldn't be converted, it won't play on the screens either): its still image,
+            # if the network sent one, else the caption alone. Later checks try the video again.
+            media_type = "none"
+            # its still frame: Instagram sends it as poster_url; Bluesky's media_url already is the still
+            still = item.get("poster_url") or (item.get("media_url") if item.get("media_type") == "image" else None)
+            if still:
+                media_local, kind = download_media(still, pid)
+                media_type = kind or ("image" if item.get("media_type") == "image" else "none")
+            media_error = (media_error or "the video couldn't be saved") + " (trying again at the next checks)"
     elif item.get("media_url") and fetch_media and status != "rejected":
         media_local, kind = download_media(item["media_url"], pid)
         if kind:
@@ -682,15 +734,15 @@ def ingest(item, settings, fetch_media=True):
         cur = DB.execute(
             """INSERT OR IGNORE INTO posts (id, source, source_id, hashtag, author_name, author_handle, author_avatar,
                text, permalink, media_type, media_url, media_local, media_count, created_at, fetched_at,
-               status, flagged, flag_reason, moderated_at, archive_ok)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               status, flagged, flag_reason, moderated_at, archive_ok, media_error)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (pid, item["source"], item["source_id"], item.get("hashtag") or settings["hashtag"],
              item.get("author_name", ""), item.get("author_handle", ""), item.get("author_avatar", ""),
              item.get("text", ""), item.get("permalink", ""), media_type if (media_local or item.get("media_url")) else "none",
              item.get("media_url"), media_local, item.get("media_count", 1 if media_local else 0),
              norm_iso(item.get("created_at")), now_iso(), status, flagged, "; ".join(reasons) or None,
              now_iso() if status == "rejected" else None,
-             (1 if item["archive_ok"] else 0) if item.get("archive_ok") is not None else None),
+             (1 if item["archive_ok"] else 0) if item.get("archive_ok") is not None else None, media_error),
         )
         DB.commit()
         return cur.rowcount > 0

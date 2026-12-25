@@ -327,3 +327,4 @@ td.blocked { color: var(--warn); font-weight: 700; }
 .kept { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
 .kept .linkish { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 .drawer textarea[name="sources.students.usernames"] { font: 14px/1.5 var(--mono); }
+.media-err { background: #14202b; border-color: #2c4d6b; color: #9fd0ff; }

@@ -62,7 +62,7 @@
   }
 
   // ------------------------------------------------------------ cards
-  function sig(p) { return [p.status, p.pinned, p.flagged, p.flag_reason, p.media, p.archive_hide].join("|"); }
+  function sig(p) { return [p.status, p.pinned, p.flagged, p.flag_reason, p.media, p.archive_hide, p.media_error].join("|"); }
 
   // Afterglow: can this post go in the archive at all (guest said yes, or a social post)?
   function agEligible(p) { return p.source !== "submit" ? !!(settings && settings.afterglow_social) : p.archive_ok === 1; }
@@ -108,6 +108,7 @@
 
     const b = el("div", "b");
     if (p.flagged || p.flag_reason) b.append(el("div", "flag", "⚑ " + (p.flag_reason || "Flagged")));
+    if (p.media_error) b.append(el("div", "flag media-err", "▶ Video not saved: " + p.media_error));
     const who = el("div", "who");
     who.append(el("b", null, p.author_name || (p.source === "instagram" ? "Instagram user" : "Guest")));
     if (p.author_handle) who.append(el("span", null, p.author_handle));
@@ -374,6 +375,7 @@
       const img = new Image(); img.src = p.media; img.alt = ""; media.append(img);
     } else media.append(el("span", null, p.text));
     if (p.flag_reason) body.append(el("div", "flag", "⚑ " + p.flag_reason));
+    if (p.media_error) body.append(el("div", "flag media-err", "▶ Video not saved: " + p.media_error));
     const who = el("div", "who"); who.append(el("b", null, p.author_name || "Guest")); if (p.author_handle) who.append(el("span", null, p.author_handle));
     body.append(who);
     if (p.text) body.append(richText(el("p", "t"), p.text));

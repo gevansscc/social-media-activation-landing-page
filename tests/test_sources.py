@@ -396,5 +396,42 @@ class Students(unittest.TestCase):
         self.assertIn("not found", app.meta_error_words(e(110, "Invalid user id")))
         self.assertIn("Meta says: odd", app.meta_error_words(e(1, "odd")))
 
+class VideoRetry(unittest.TestCase):
+    def test_failed_video_is_explained_then_retried(self):
+        if app.DB is None:
+            app.db_init()
+        tries = []
+
+        def fake_fetch_video(item, key, secs, sound=False):
+            tries.append(item["media_url"])
+            if "old" in item["media_url"]:
+                raise RuntimeError("HTTP Error 403: Forbidden")
+            return "saved.mp4"
+        old = app.fetch_video, app.video_tools, app.download_media
+        app.fetch_video, app.video_tools = fake_fetch_video, (lambda: True)
+        app.download_media = lambda url, key: ("still.jpg", "image")
+        try:
+            s = app.get_settings()
+            item = lambda url: {"source": "instagram", "source_id": "vr1", "author_name": "", "author_handle": "",  # noqa: E731
+                                "text": "reel", "permalink": "p", "media_url": url, "media_type": "video",
+                                "poster_url": "https://cdn/still.jpg", "media_count": 1, "created_at": "2026-05-02T18:00:00Z"}
+            self.assertTrue(app.ingest(item("https://cdn/old.mp4"), s))
+            r = app.DB.execute("SELECT * FROM posts WHERE id='instagram:vr1'").fetchone()
+            self.assertEqual((r["media_type"], r["media_local"]), ("image", "still.jpg"))   # its still, not the raw video
+            self.assertIn("expired or was refused", r["media_error"])
+            self.assertIn("Video", "Video")   # admin shows media_error
+            self.assertEqual(app.admin_post(r)["media_error"], r["media_error"])
+            # the next check brings a fresh link: saved
+            self.assertFalse(app.ingest(item("https://cdn/fresh.mp4"), s))
+            r = app.DB.execute("SELECT * FROM posts WHERE id='instagram:vr1'").fetchone()
+            self.assertEqual((r["media_type"], r["media_local"], r["media_error"]), ("video", "saved.mp4", None))
+            app.ingest(item("https://cdn/fresh.mp4"), s)
+            self.assertEqual(len(tries), 2)                                    # not tried again once saved
+            # the wall never gets a remote video link
+            fake = dict(r); fake.update(media_local=None, media_url="https://cdn/x.mp4", media_type="video")
+            self.assertIsNone(app.public_post(fake)["media"])
+        finally:
+            app.fetch_video, app.video_tools, app.download_media = old
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
