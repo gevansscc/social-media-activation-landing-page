@@ -15,6 +15,8 @@ State (stored as JSON):
   index  the cycle entry that starts at `at`
   pre    [segment, ...]: what plays before `at` (each {kind, id, i, start, end})
   hold   {id, i, at}: this poster stays on from `at` until released (or None)
+  picks  {"<start>": [post id or None, seconds]}: the tagged video chosen for the "video" entry starting then, and
+         its length (that entry lasts as long as its video; None, 0: nothing approved, so it's left out)
 
 Segments: {"kind", "id", "i" (its cycle entry, or None), "start", "end" (None: until released)}.
 """
@@ -66,14 +68,18 @@ def segments(state, now, horizon=120, min_count=4):
     out = [dict(s) for s in state.get("pre") or [] if s["end"] > now]
     cycle = state.get("cycle") or []
     if cycle:
+        picks = state.get("picks") or {}
         total = sum(c[2] for c in cycle)
         t, i = state["at"], state["index"] % len(cycle)
-        if now - t > 2 * total:                              # skip whole cycles (any rotation lasts `total`)
+        if now - t > 2 * total and not picks:                # skip whole cycles (any rotation lasts `total`)
             t += (int((now - t) // total) - 1) * total
         while True:
             kind, pid, secs = cycle[i][:3]
+            pick = picks.get(pick_key(t)) if kind == "video" else None
+            if pick:
+                pid, secs = pick[0], pick[1]
             end = t + secs
-            if end > now:
+            if end > now and end > t:
                 out.append({"kind": kind, "id": pid, "i": i, "start": t, "end": end})
             if end >= until and len(out) >= min_count:
                 break
@@ -84,6 +90,35 @@ def segments(state, now, horizon=120, min_count=4):
         out = [s for s in out if s["end"] > now]
         out.append({"kind": "poster", "id": hold["id"], "i": hold.get("i"), "start": hold["at"], "end": None})
     return out
+
+
+def pick_key(t):
+    return f"{t:.3f}"
+
+
+def roll(state, now):
+    """Move the anchor up to the entry playing now (the timeline is unchanged): the tagged videos' lengths are
+    only known for the entries the server has picked, so the schedule must not be counted from further back."""
+    cycle = state.get("cycle") or []
+    if not cycle or state["at"] > now:
+        return state
+    picks = state.get("picks") or {}
+    limit = min(now, state["hold"]["at"]) if state.get("hold") else now
+    t, i = state["at"], state["index"] % len(cycle)
+    total = sum(c[2] for c in cycle)
+    if limit - t > 2 * total and not picks:
+        t += (int((limit - t) // total) - 1) * total
+    for _ in range(100000):
+        secs = cycle[i][2]
+        if cycle[i][0] == "video" and picks.get(pick_key(t)):
+            secs = picks[pick_key(t)][1]
+        if t + secs > limit:
+            break
+        t, i = t + secs, (i + 1) % len(cycle)
+    keep = {k: v for k, v in picks.items() if float(k) >= t - 0.001}
+    if t == state["at"] and keep == picks:
+        return state
+    return dict(state, at=t, index=i, picks=keep)
 
 
 def current(state, now):

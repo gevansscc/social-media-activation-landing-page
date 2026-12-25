@@ -97,10 +97,10 @@ DEFAULT_SETTINGS = {
     "booth_on": True,           # the voice booth on the listening station (Surface Hub, /listen/?booth=1)
     "milestones": "25, 50, 100, 150, 200, 300, 400, 500, 750, 1000",
     # The poster reel: the students' motion posters on the screens opened with ?posters=1 (the BrightSigns)
-    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True, "sound": True, "lanes": 1, "videos": 0},
+    "reel": {"on": False, "per_turn": 3, "wall_seconds": 30, "credit": True, "qr": True, "sound": True, "lanes": 1, "videos": 0, "video_seconds": 120},
     # The projector reel: 1920 x 1080 images and videos on the screens opened with ?reel=projector
     "reel_projector": {"on": False, "per_turn": 3, "wall_seconds": 60, "credit": True, "qr": True, "sound": True,
-                       "lanes": 1, "videos": 0},
+                       "lanes": 1, "videos": 0, "video_seconds": 120},
     "sources": {
         "submit": {"enabled": True, "video": True, "max_video_seconds": 20, "video_sound": True,
                    "audio": True, "max_audio_seconds": 60, "max_video_mb": 200},
@@ -660,7 +660,7 @@ def save_source_video(item, pid, settings):
     if not video_tools():
         return None, "ffmpeg isn't installed on the server"
     try:
-        name = fetch_video(item, pid, max_video_seconds(settings),
+        name = fetch_video(item, pid, source_video_seconds(settings),
                            bool(settings["sources"]["submit"].get("video_sound", True)))
         return (name, None) if name else (None, "the link didn't give a video file")
     except Exception as e:  # noqa: BLE001
@@ -1428,37 +1428,71 @@ def reel_cycle(settings, rk="posters"):
     return reel.build_cycle([(x["id"], x["seconds"] or (IMAGE_DEFAULT_SECONDS if x["kind"] == "image" else POSTER_DEFAULT_SECONDS))
                              for x in rows], r.get("per_turn", 3), r.get("wall_seconds", 30),
                             lanes=reel_lanes(r, rk), videos=int(r.get("videos") or 0),
-                            video_seconds=max_video_seconds(settings) + 1)
+                            video_seconds=tagged_seconds(settings, rk))
+
+
+def tagged_seconds(settings, rk="posters"):
+    """The longest a tagged video plays in the reel (each turn lasts as long as its video, up to this)."""
+    return max(10, min(120, int(settings[REELS[rk]["settings"]].get("video_seconds") or 120)))
+
+
+def source_video_seconds(settings):
+    """How much of a hashtag post's video is kept: the wall's length, or longer when a reel plays tagged videos."""
+    longest = max_video_seconds(settings)
+    for rk, c in REELS.items():
+        r = settings[c["settings"]]
+        if r.get("on") and int(r.get("videos") or 0):
+            longest = max(longest, tagged_seconds(settings, rk))
+    return longest
+
+
+VIDEO_SECONDS = {}
+
+
+def video_length(name):
+    if name not in VIDEO_SECONDS:
+        try:
+            VIDEO_SECONDS[name] = float((ffprobe(str(MEDIA_DIR / name)).get("format") or {}).get("duration") or 0)
+        except Exception:  # noqa: BLE001
+            VIDEO_SECONDS[name] = 0.0
+    return VIDEO_SECONDS[name]
 
 
 def reel_lanes(r, rk):
     return 1 if rk == "projector" else max(1, min(4, int(r.get("lanes") or 1)))
 
 
-# Tagged videos in the reel: every screen plays the same one, so the server picks it, once per turn, in rotation
-TAGGED_PICKS = {}
-TAGGED_LOCK = threading.Lock()
+# Tagged videos in the reel: every screen plays the same one, so the server picks each, in turn, and keeps the picks
+# (and their lengths) in the reel's schedule
 
 
-def pick_tagged_video(rk, start):
-    """The approved video every screen of reel `rk` plays in the turn starting at `start` (None: none approved)."""
-    key = (rk, round(start, 3))
-    with TAGGED_LOCK:
-        if key in TAGGED_PICKS:
-            return TAGGED_PICKS[key]
-        with DB_LOCK:
-            ids = [x[0] for x in DB.execute(
-                "SELECT id FROM posts WHERE status='approved' AND media_type='video' AND media_local IS NOT NULL "
-                "ORDER BY created_at, id").fetchall()]
-        if not ids:
-            return None
-        last = TAGGED_PICKS.get((rk, "last"))
-        pid = ids[(ids.index(last) + 1) % len(ids)] if last in ids else ids[0]
-        TAGGED_PICKS[key] = TAGGED_PICKS[(rk, "last")] = pid
-        old = time.time() - 900
-        for k in [k for k in TAGGED_PICKS if k[1] != "last" and k[1] < old]:
-            del TAGGED_PICKS[k]
-        return pid
+def pick_tagged_video(rk, settings, last):
+    """The next approved video, after `last`, for every screen of reel `rk`: [post id, seconds], or [None, 0]."""
+    with DB_LOCK:
+        rows = DB.execute("SELECT id, media_local FROM posts WHERE status='approved' AND media_type='video' "
+                          "AND media_local IS NOT NULL ORDER BY created_at, id").fetchall()
+    rows = [(r["id"], video_length(r["media_local"])) for r in rows]
+    rows = [x for x in rows if x[1] > 0]
+    if not rows:
+        return [None, 0]
+    ids = [x[0] for x in rows]
+    pid, secs = rows[(ids.index(last) + 1) % len(rows)] if last in ids else rows[0]
+    return [pid, round(min(max(secs, reel.MIN_SECONDS), tagged_seconds(settings, rk)) + 0.5, 3)]
+
+
+def fill_picks(st, settings, rk, now):
+    """Choose the tagged videos for the coming turns (each lasts as long as its video), in turn."""
+    for _ in range(12):
+        segs = reel.segments(st, now, horizon=150)
+        todo = next((x for x in segs if x["kind"] == "video" and reel.pick_key(x["start"]) not in (st.get("picks") or {})), None)
+        if not todo:
+            break
+        picks = dict(st.get("picks") or {})
+        last = st.get("last_pick")
+        pick = pick_tagged_video(rk, settings, last)
+        picks[reel.pick_key(todo["start"])] = pick
+        st = dict(st, picks=picks, last_pick=pick[0] or last)
+    return st
 
 
 def tagged_public(r):
@@ -1479,6 +1513,8 @@ def reel_state(settings, rk="posters", now=None):
         cycle = reel_cycle(settings, rk)
         new = reel.start(cycle, now, REEL_LEAD) if not st else reel.reconcile(st, cycle, now, REEL_LEAD)
         new = dict(new, pre=[x for x in new.get("pre") or [] if x["end"] > now])
+        if any(c[0] == "video" for c in cycle):
+            new = fill_picks(reel.roll(new, now), settings, rk, now)
         if new != st:
             state_set(key, new)
         return new
@@ -1523,9 +1559,8 @@ def reel_for_wall(settings, rk="posters", lane=1):
     lane = (max(1, int(lane)) - 1) % lanes
     segs = [dict(x, id=reel.lane_id(st.get("cycle") or [], x, lane)) if lanes > 1 else x for x in segs]
     for x in segs:
-        if x["kind"] == "video":                      # the same tagged video on every screen; none approved: the wall
-            pid = pick_tagged_video(rk, x["start"])
-            x.update(kind="poster", id="v:" + pid) if pid else x.update(kind="wall", id=None)
+        if x["kind"] == "video":                      # the same tagged video on every screen
+            x.update(kind="poster", id="v:" + x["id"]) if x["id"] else x.update(kind="wall", id=None)
     rows = posters_by_id({x["id"] for x in segs if x["kind"] == "poster"})
     tagged = {x["id"] for x in segs if x["kind"] == "poster" and str(x["id"]).startswith("v:")}
     items = {pid: poster_public(row) for pid, row in rows.items()}
@@ -2172,7 +2207,8 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("on", "credit", "qr", "sound"):
             if k in body:
                 r[k] = bool(body[k])
-        for k, lo, hi in (("per_turn", 1, 50), ("wall_seconds", 0, 600), ("lanes", 1, 4), ("videos", 0, 3)):
+        for k, lo, hi in (("per_turn", 1, 50), ("wall_seconds", 0, 600), ("lanes", 1, 4), ("videos", 0, 3),
+                          ("video_seconds", 10, 120)):
             if k in body:
                 try:
                     r[k] = max(lo, min(hi, int(body[k])))

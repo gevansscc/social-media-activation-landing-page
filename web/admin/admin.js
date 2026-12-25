@@ -775,6 +775,7 @@
       rform.elements.on.checked = !!set.on; rform.elements.credit.checked = !!set.credit; rform.elements.qr.checked = !!set.qr;
       rform.elements.sound.checked = set.sound !== false;
       rform.elements.lanes.value = set.lanes || 1; rform.elements.videos.value = set.videos || 0;
+      rform.elements.video_seconds.value = set.video_seconds || 120;
       rform.elements.per_turn.value = set.per_turn; rform.elements.wall_seconds.value = set.wall_seconds;
     }
     // what's on now
@@ -932,10 +933,10 @@
 
   rform.addEventListener("change", async () => {
     const f = rform.elements;
-    if (![f.per_turn, f.wall_seconds, f.lanes, f.videos].every(x => x.checkValidity())) return rform.reportValidity();
+    if (![f.per_turn, f.wall_seconds, f.lanes, f.videos, f.video_seconds].every(x => x.checkValidity())) return rform.reportValidity();
     const body = { on: f.on.checked, credit: f.credit.checked, qr: f.qr.checked, sound: f.sound.checked,
       per_turn: Number(f.per_turn.value), wall_seconds: Number(f.wall_seconds.value),
-      lanes: Number(f.lanes.value), videos: Number(f.videos.value) };
+      lanes: Number(f.lanes.value), videos: Number(f.videos.value), video_seconds: Number(f.video_seconds.value) };
     const wasOn = reelInfo && reelInfo.settings.on;
     try {
       renderPosters(await api(rq("/api/admin/reel"), body));

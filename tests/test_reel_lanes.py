@@ -25,8 +25,9 @@ class Lanes(unittest.TestCase):
                            "status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (pid, "upload", pid, "gradshow2026", "Mo", "look", "video", pid + ".mp4", "approved", f"2026-05-0{n + 1}"))
         app.DB.commit()
+        app.video_length = lambda name: {"t1.mp4": 30.0, "t2.mp4": 95.0}[name]       # no real files here
         s = app.get_settings()
-        s["reel"].update(on=True, per_turn=1, wall_seconds=10, lanes=2, videos=1)
+        s["reel"].update(on=True, per_turn=1, wall_seconds=10, lanes=2, videos=1, video_seconds=120)
         app.save_settings(s)
         one, two = app.reel_for_wall(s, "posters", 1), app.reel_for_wall(s, "posters", 2)
         self.assertEqual([x["start"] for x in one["segments"]], [x["start"] for x in two["segments"]])   # same timing
@@ -40,9 +41,25 @@ class Lanes(unittest.TestCase):
         self.assertEqual((v["src"], v["tagged"], v["audio"], v["kicker"], v["designer"]),
                          ("/media/t1.mp4", True, True, "#gradshow2026", "Mo"))
         self.assertEqual(app.reel_for_wall(s, "posters", 3)["lane"], 1)       # a 3rd screen with 2 lanes: like screen 1
+        # each tagged video's turn lasts as long as the video: 30 s, then 95 s; the wall follows right after
+        segs = app.reel_for_wall(s, "posters", 1)["segments"]
+        for n, x in enumerate(segs[:-1]):
+            if x["id"] in ("v:t1", "v:t2"):
+                self.assertEqual(x["end"] - x["start"], {"v:t1": 30500, "v:t2": 95500}[x["id"]])
+                self.assertEqual(segs[n + 1]["start"], x["end"])
+        # the same picks a minute later (kept in the schedule, so the screens never disagree)
+        st = app.reel_state(s, "posters")
+        later = app.reel.roll(st, app.time.time() + 60)
+        self.assertEqual(app.reel.segments(later, app.time.time() + 60, horizon=30)[0]["start"],
+                         [x for x in app.reel.segments(st, app.time.time() + 60, horizon=30)][0]["start"])
+        self.assertEqual(app.source_video_seconds(s), 120)                    # hashtag videos kept up to 2 minutes
+        self.assertEqual(app.source_video_seconds(dict(s, reel=dict(s["reel"], videos=0))), 20)   # else the wall's 20 s
+        # set to 60 s: the 95-second video gets its first minute
+        s["reel"]["video_seconds"] = 60
+        self.assertEqual(app.pick_tagged_video("posters", s, "t1")[1], 60.5)
+        s["reel"]["video_seconds"] = 120
         # no approved videos: their turn goes to the wall
-        app.DB.execute("UPDATE posts SET status='pending'"); app.DB.commit()
-        app.TAGGED_PICKS.clear()
+        app.DB.execute("UPDATE posts SET status='pending'"); app.DB.commit()     # a moderator takes them off:
         later = app.reel_for_wall(s, "posters", 1)
         self.assertFalse(any(str(x["id"]).startswith("v:") for x in later["segments"]))
         self.assertIn("wall", [x["kind"] for x in later["segments"]])

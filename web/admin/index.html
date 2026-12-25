@@ -147,8 +147,9 @@
       <span class="hint">(on screens set up with sound)</span></label>
     <label id="reelLanes">Deal the posters out to <input type="number" name="lanes" min="1" max="4" class="inline-num"> screens
       <span class="hint">(1: every poster screen shows the same poster. 2: the second screen's address ends in <code>&amp;posters=2</code>)</span></label>
-    <label>then <input type="number" name="videos" min="0" max="3" class="inline-num"> tagged videos
-      <span class="hint">(approved videos from the wall, on every screen together, with sound)</span></label>
+    <label>then <input type="number" name="videos" min="0" max="3" class="inline-num"> tagged videos of up to
+      <input type="number" name="video_seconds" min="10" max="120" class="inline-num"> seconds
+      <span class="hint">(approved videos from the wall, on every screen together, with sound; each for its own length)</span></label>
   </form>
 
   <div class="poster-add">
