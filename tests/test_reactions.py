@@ -17,9 +17,9 @@ class Reactions(unittest.TestCase):
         self.assertIsNone(app.add_reaction("a", 0, t))
         self.assertEqual(app.add_reaction("a", 1, t + 0.1), "slow down")  # too quick from the same phone
         self.assertIsNone(app.add_reaction("b", 2, t + 0.1))              # another phone is fine
-        self.assertIsNone(app.add_reaction("a", 3, t + 0.5))
-        self.assertEqual(app.reactions_since(0, t + 1), {"seq": 3, "items": [0, 2, 3]})
-        self.assertEqual(app.reactions_since(2, t + 1)["items"], [3])
+        self.assertIsNone(app.add_reaction("a", 1, t + 0.5))
+        self.assertEqual(app.reactions_since(0, t + 1), {"seq": 3, "items": [0, 2, 1]})
+        self.assertEqual(app.reactions_since(2, t + 1)["items"], [1])
         self.assertEqual(app.reactions_since(0, t + 20)["items"], [])     # older than 10 s: not shown late
         for n in range(60):                                               # 40 a minute per phone at most
             app.add_reaction("c", 0, t + 30 + n * 0.5)
@@ -28,11 +28,11 @@ class Reactions(unittest.TestCase):
 
     def test_flood_thinned(self):
         for n in range(300):
-            app.add_reaction(f"p{n}", n % 6, 2000.0 + n * 0.01)
+            app.add_reaction(f"p{n}", n % 3, 2000.0 + n * 0.01)
         got = app.reactions_since(0, 2004.0)
         self.assertEqual(got["seq"], 300)
         self.assertLessEqual(len(got["items"]), 60)
-        self.assertEqual(set(got["items"]), set(range(6)))
+        self.assertEqual(set(got["items"]), set(range(3)))
 
     def test_settings(self):
         if app.DB is None:
@@ -73,7 +73,7 @@ class Credited(unittest.TestCase):
         self.assertEqual(app.reaction_item_info("poster:v:upload:g1")["label"], "Mo")   # a tagged video: its post
         self.assertEqual(app.reaction_item_ref("poster:sl1"), ("Projector reel", 1, "a"))   # where to find it: reel, row, file
         self.assertEqual(app.reaction_item_ref("upload:g1"), ("Wall post", "", ""))
-        self.assertEqual(app.reaction_counts("poster:"), {"poster:sl1": [1, 0, 0, 0, 0, 0]})  # the counts on its admin row
+        self.assertEqual(app.reaction_counts("poster:"), {"poster:sl1": [1, 0, 0]})  # the counts on its admin row
         app.SCREEN_SHOWING.clear()
         app.add_reaction("phone3", 2, t + 40)                         # no reaction screen on: counted, credited to nothing
         self.assertEqual(app.reactions_report()["total"], 3)

@@ -427,8 +427,8 @@ def convert_audio(src, key, max_seconds, accent="#ff5a1f"):
 # ---------------------------------------------------------------- live reactions
 # Guests tap one of a few fixed reactions on the upload page (no text, so nothing to moderate); the screens chosen in
 # Settings poll for them and float them up. Kept in memory only: the last minute, and tonight's count.
-REACTION_COUNT = 6                     # heart, flame, star, bolt, sparkle, grad cap (drawn in web/assets/common.js)
-GW_REACTION_NAMES = [("Love",), ("Fire",), ("Star",), ("Wow",), ("Sparkle",), ("Congrats",)]
+REACTION_COUNT = 3                     # heart, fire, thumbs up (drawn in web/assets/common.js)
+GW_REACTION_NAMES = [("Love",), ("Fire",), ("Thumbs up",)]
 REACT_LOG = []                         # [(seq, time, kind)]
 REACT_STATE = {"seq": 0, "total": 0, "by_kind": [0] * REACTION_COUNT}
 REACT_HITS = {}                        # ip -> recent tap times

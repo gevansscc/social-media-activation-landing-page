@@ -516,7 +516,7 @@ To turn videos off, untick **Allow videos** in Settings. The upload page then of
 
 ### Live reactions
 
-Guests tap a reaction on the upload page (a heart, flame, star, bolt, sparkle or grad cap) and it floats up on the screens, in the show's accent colour and white. They're drawn by GradWall rather than emoji, so they look the same on every phone, the Pi and the BrightSigns.
+Guests tap a reaction on the upload page (a heart, fire or thumbs up) and it floats up on the screens, in the show's accent colour and white. They're drawn by GradWall rather than emoji, so they look the same on every phone, the Pi and the BrightSigns.
 
 - **Turn it on:** **Settings → Live reactions → Guests can send reactions**. It's off until you turn it on; the buttons appear at the top of the upload page within a few seconds, and vanish when you turn it off.
 - **Where they show:** **the projector** (screens with `reel=projector`; the default, and the best place: everyone sees it together), **the poster screens** (`posters=1` or `2`), or **every wall screen**. The Surface Hub's listening station never shows them. They pause with the wall (**Wall is hidden**).
