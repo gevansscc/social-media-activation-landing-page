@@ -210,42 +210,33 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
 .reel[hidden] { display: none; }
 .r-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; opacity: 0; transition: opacity .4s; }
 .r-vid.on { opacity: 1; }
+/* the lower third, on every reel screen (projector and poster screens alike): a 70% black bar across the bottom that
+   blurs what's behind it; name and title on the left, the portfolio QR code on the right. It slides up for each item. */
 .r-credit {
-  position: absolute; left: 0; right: 0; bottom: 0; padding: 120px 56px 52px;
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 40px;
-  background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.62) 55%, rgba(0,0,0,.78));
-  transition: opacity .5s; opacity: 0;
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 30px 56px;
+  display: flex; align-items: center; justify-content: space-between; gap: 40px;
+  background: rgba(0,0,0,.7); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  opacity: 0; transform: translateY(100%); transition: transform .65s cubic-bezier(.2,.8,.2,1), opacity .35s;
 }
-.r-credit.on { opacity: 1; }
+.r-credit.on { opacity: 1; transform: none; }
+.r-credit:not(.on) { transition: transform .5s cubic-bezier(.6,0,.8,.4), opacity .5s .1s; }
 .r-credit[hidden] { display: none; }
-.r-who { min-width: 0; }
+.r-credit.link-only { justify-content: flex-end; }
+.r-who { min-width: 0; max-width: 1100px; }
 .r-who[hidden] { display: none; }
-.r-credit.link-only { justify-content: flex-end; padding-top: 60px; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.45) 60%); }
-.r-scan { margin: 0; font: 700 15px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #fff; white-space: nowrap; }
 .r-kicker { margin: 0 0 14px; font: 500 20px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
 .r-name { margin: 0; font-weight: 850; font-stretch: 62%; text-transform: uppercase; line-height: .9; font-size: 64px; letter-spacing: -.005em; }
 .r-title { margin: 12px 0 0; font-size: 28px; line-height: 1.2; color: #d8d5cf; }
 .r-title:empty { display: none; }
-.r-link { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px;
-  padding: 16px 16px 14px; background: rgba(12, 12, 12, .86); border-radius: 12px; }
+.r-link { flex: none; display: grid; grid-template-columns: auto auto; grid-template-areas: "scan qr" "url qr";
+  column-gap: 22px; row-gap: 10px; }
 .r-link[hidden] { display: none; }
-.r-qr { width: 168px; height: 168px; padding: 10px; background: #fff; border-radius: 6px; }
+.r-scan { grid-area: scan; align-self: end; margin: 0; font: 700 15px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase;
+  color: #fff; white-space: nowrap; text-align: right; }
+.r-qr { grid-area: qr; width: 156px; height: 156px; padding: 10px; background: #fff; border-radius: 6px; }
 .r-qr svg { display: block; width: 100%; height: 100%; }
-.r-url { margin: 0; max-width: 240px; font: 500 16px/1.2 var(--mono); color: #d8d5cf; text-align: center; overflow-wrap: anywhere; }
-/* landscape (the projector): name and title at the bottom left on a shade, the QR code (on its own dark card) at the
-   bottom right */
-.landscape .r-credit { padding: 30px 56px; align-items: center; justify-content: space-between;
-  transform: translateY(100%); transition: transform .65s cubic-bezier(.2,.8,.2,1), opacity .35s;
-  background: rgba(0,0,0,.7); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
-.landscape .r-credit.link-only { padding-top: 30px; }
-.landscape .r-who { max-width: 1100px; }
-.landscape .r-link { display: grid; grid-template-columns: auto auto; grid-template-areas: "scan qr" "url qr";
-  column-gap: 22px; row-gap: 10px; padding: 0; background: none; }
-.landscape .r-scan { grid-area: scan; align-self: end; text-align: right; }
-.landscape .r-url { grid-area: url; align-self: start; text-align: right; }
-.landscape .r-qr { grid-area: qr; width: 156px; height: 156px; }
-.landscape .r-credit.on { transform: none; }
-.landscape .r-credit:not(.on) { transition: transform .5s cubic-bezier(.6,0,.8,.4), opacity .5s .1s; }
+.r-url { grid-area: url; align-self: start; margin: 0; max-width: 240px; font: 500 16px/1.2 var(--mono); color: #d8d5cf;
+  text-align: right; overflow-wrap: anywhere; }
 .no-blur .r-credit { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(0,0,0,.78); }
 
 /* ---------------------------------------------------------------- moments: the same thing on every screen */
