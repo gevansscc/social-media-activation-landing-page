@@ -71,6 +71,9 @@ class Credited(unittest.TestCase):
         self.assertEqual(top["upload:g1"]["label"], "Mo")
         self.assertEqual(top["upload:g1"]["thumb"], "/media/g1.jpg")
         self.assertEqual(app.reaction_item_info("poster:v:upload:g1")["label"], "Mo")   # a tagged video: its post
+        self.assertEqual(app.reaction_item_ref("poster:sl1"), ("Projector reel", 1, "a"))   # where to find it: reel, row, file
+        self.assertEqual(app.reaction_item_ref("upload:g1"), ("Wall post", "", ""))
+        self.assertEqual(app.reaction_counts("poster:"), {"poster:sl1": [1, 0, 0, 0, 0, 0]})  # the counts on its admin row
         app.SCREEN_SHOWING.clear()
         app.add_reaction("phone3", 2, t + 40)                         # no reaction screen on: counted, credited to nothing
         self.assertEqual(app.reactions_report()["total"], 3)

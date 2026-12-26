@@ -523,6 +523,34 @@ def reaction_item_info(item):
     return {"label": who, "sub": (text[:70] + ("…" if len(text) > 70 else "")) or p["media_type"], "thumb": thumb}
 
 
+def reaction_counts(prefix=""):
+    """{item: [count of each reaction]} for the items starting with `prefix`."""
+    with DB_LOCK:
+        rows = DB.execute("SELECT item, kind, COUNT(*) n FROM reactions WHERE item LIKE ? AND item != '' GROUP BY item, kind",
+                          (prefix + "%",)).fetchall()
+    out = {}
+    for r in rows:
+        if 0 <= r["kind"] < REACTION_COUNT:
+            out.setdefault(r["item"], [0] * REACTION_COUNT)[r["kind"]] += r["n"]
+    return out
+
+
+def reaction_item_ref(item):
+    """For the CSV: where to find it in the admin page. (reel or wall, row number in that reel, original file name)"""
+    if item.startswith("poster:") and not item.startswith("poster:v:"):
+        with DB_LOCK:
+            r = DB.execute("SELECT id, reel, original_name FROM posters WHERE id=?", (item[7:],)).fetchone()
+            if not r:
+                return ("", "", "")
+            ids = [x[0] for x in DB.execute("SELECT id FROM posters WHERE reel=? ORDER BY position, created_at", (r["reel"],))]
+        return (REELS.get(r["reel"], REELS["posters"])["title"], ids.index(r["id"]) + 1, r["original_name"] or "")
+    if item.startswith("poster:v:"):
+        return ("Tagged video", "", "")
+    if item == "moment":
+        return ("Moment", "", "")
+    return ("Wall post", "", "") if item else ("", "", "")
+
+
 def reactions_report(limit=15):
     with DB_LOCK:
         total = DB.execute("SELECT COUNT(DISTINCT ts) FROM reactions").fetchone()[0]
@@ -2903,14 +2931,15 @@ class Handler(BaseHTTPRequestHandler):
         info = {}
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["time", "reaction", "screen", "on screen", "details", "item id"])
+        w.writerow(["time", "reaction", "screen", "where", "row in the admin", "file", "on screen", "details", "item id"])
         for r in rows:
-            if r["item"] and r["item"] not in info:
-                info[r["item"]] = reaction_item_info(r["item"])
-            i = info.get(r["item"]) or {"label": "", "sub": ""}
+            if r["item"] not in info:
+                info[r["item"]] = (dict(reaction_item_info(r["item"]), ref=reaction_item_ref(r["item"])) if r["item"] else
+                                   {"label": "(not credited: no reaction screen was on)", "sub": "", "ref": ("", "", "")})
+            i = info[r["item"]]
             w.writerow([datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
                         names[r["kind"]] if 0 <= r["kind"] < len(names) else r["kind"], r["screen"],
-                        i["label"], i["sub"], r["item"]])
+                        *i["ref"], i["label"], i["sub"], r["item"]])
         body = ("\ufeff" + buf.getvalue()).encode("utf-8")      # the mark makes Excel read the accents right
         self.send_response(200)
         self.send_header("Content-Type", "text/csv; charset=utf-8")
@@ -3073,7 +3102,11 @@ def posters_payload(rk="posters"):
     s = get_settings()
     with DB_LOCK:
         rows = DB.execute("SELECT * FROM posters WHERE reel=? ORDER BY position, created_at", (rk,)).fetchall()
-    return {"posters": [poster_admin(r) for r in rows], "reel": reel_admin(s, rk), "video_tools": video_tools(),
+    counts = reaction_counts("poster:")
+    out = [poster_admin(r) for r in rows]
+    for p in out:
+        p["reactions"] = counts.get("poster:" + p["id"])
+    return {"posters": out, "reel": reel_admin(s, rk), "video_tools": video_tools(),
             "videos_processing": VIDEO_JOBS["queued"],
             "others_on": {k: bool(s[c["settings"]].get("on")) for k, c in REELS.items()}}
 

@@ -846,10 +846,27 @@
         row = fresh; rows.set(p.id, row);
       }
       row.querySelector(".p-num").textContent = n + 1;
+      renderPosterReactions(row.querySelector(".p-react"), p.reactions);
       row.classList.toggle("now", p.id === nowId);
       const live = row.querySelector(".live");
       if (live) live.hidden = p.id !== nowId;
       if (list.children[n] !== row) list.insertBefore(row, list.children[n] || null);
+    });
+  }
+
+  // live reactions credited to this poster or slide (a tap is credited to what a reaction screen showed then)
+  function renderPosterReactions(box, counts) {
+    const key = (counts || []).join(",");
+    if (!box || box._key === key) return;
+    box._key = key; box.textContent = "";
+    const total = (counts || []).reduce((a, b) => a + b, 0);
+    box.hidden = !total;
+    if (!total) return;
+    box.append(el("b", null, `${total} reaction${total === 1 ? "" : "s"}`));
+    counts.forEach((c, k) => {
+      if (!c) return;
+      const s = el("span"); s.title = GW.REACTIONS[k][0];
+      s.innerHTML = GW.reactionSvg(k, "var(--accent)"); s.append(String(c)); box.append(s);
     });
   }
 
@@ -890,7 +907,7 @@
     else if (p.status === "failed") meta.append(" · ", el("span", "err", p.message || "Couldn't be used."));
     else if (p.message) meta.append(" · " + p.message);
     const live = el("span", "live", " · ON THE SCREENS NOW"); live.hidden = true; meta.append(live);
-    main.append(fields, meta);
+    main.append(fields, meta, el("div", "p-react"));
     const acts = el("div", "p-acts");
     const on = el("label", "switch"); const cb = el("input"); cb.type = "checkbox"; cb.checked = p.enabled;
     cb.onchange = () => savePoster(p.id, { enabled: cb.checked }); on.append(cb, " In the reel");
