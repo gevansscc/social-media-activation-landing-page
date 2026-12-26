@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0c">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Post-it wall · capture</title>
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="capture.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <p class="eyebrow" id="showTitle">Post-it wall</p>
+    <h1>Capture</h1>
+  </div>
+  <p class="count" id="count" aria-live="polite"></p>
+</header>
+
+<div class="locked" id="locked" hidden>
+  <h2>This capture link doesn't work</h2>
+  <p id="lockedWhy">It has been replaced. Ask for the new one: it's in the admin page, under Post-it wall.</p>
+</div>
+
+<main class="app" id="app" hidden>
+  <!-- 1. the camera (or the photo) with the jig's four corners -->
+  <section class="stage" id="stage">
+    <div class="view" id="view">
+      <video id="video" playsinline muted autoplay hidden></video>
+      <canvas id="photo" hidden></canvas>
+      <div class="empty" id="empty" hidden>
+        <label class="bigbtn">
+          <input type="file" id="file" accept="image/*" capture="environment">
+          <span>Take a photo of the note</span>
+        </label>
+        <p class="hint">Lay the note in the jig, hold the phone straight over it and fill the frame.</p>
+      </div>
+      <svg class="quad" id="quad" viewBox="0 0 1 1" preserveAspectRatio="none" hidden>
+        <polygon id="poly" vector-effect="non-scaling-stroke"></polygon>
+      </svg>
+      <div class="handle" data-i="0" hidden><span>top left</span></div>
+      <div class="handle" data-i="1" hidden><span>top right</span></div>
+      <div class="handle" data-i="2" hidden></div>
+      <div class="handle" data-i="3" hidden></div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <!-- live camera controls -->
+    <div class="panel" id="livePanel" hidden>
+      <button class="bigbtn" id="shoot" type="button">Capture <kbd>Space</kbd></button>
+      <p class="hint">Drag the four dots onto the jig's corners once; they stay put for every capture on this computer.
+        The two marked dots are the top of the drawing.</p>
+      <label>Camera <select id="camSel"></select></label>
+      <label class="check" id="lockRow" hidden><input type="checkbox" id="lockLight"> Lock the light and colour
+        <small>so every note comes out the same. Tick it once the picture looks right.</small></label>
+      <p class="hint" id="lockNo" hidden>This camera's light and colour can't be locked from the browser. If the colours
+        drift between notes, set them in the camera's own settings.</p>
+      <button class="link" type="button" id="toPhoto">Use a photo instead</button>
+    </div>
+
+    <!-- photo mode: after the photo, check the corners -->
+    <div class="panel" id="photoPanel" hidden>
+      <button class="bigbtn" id="usePhoto" type="button">Use this <kbd>Enter</kbd></button>
+      <p class="hint">Drag the four dots onto the note's corners. The two marked dots are the top of the drawing.</p>
+      <label class="ghostbtn"><input type="file" id="file2" accept="image/*" capture="environment"> Take it again</label>
+      <button class="link" type="button" id="toLive" hidden>Use the live camera</button>
+    </div>
+
+    <!-- 2. check, add a name, send -->
+    <form class="panel" id="review" hidden autocomplete="off">
+      <canvas class="sq" id="out" width="1200" height="1200"></canvas>
+      <div class="row2">
+        <button class="ghostbtn" type="button" id="turn" title="Turn the drawing">↻ Turn</button>
+        <label class="check inline"><input type="checkbox" id="boost"> Darken faint lines</label>
+      </div>
+      <label>Name <span class="hint">optional, as the guest would like it shown</span>
+        <input id="name" maxlength="60" enterkeyhint="send"></label>
+      <label class="check"><input type="checkbox" id="keep"> They'd like it kept in the online archive after the show
+        <small>Only tick it if they said yes.</small></label>
+      <div class="row2">
+        <button class="bigbtn" type="submit" id="send">Send <kbd>Enter</kbd></button>
+        <button class="ghostbtn" type="button" id="retake">Retake <kbd>Esc</kbd></button>
+      </div>
+    </form>
+
+    <!-- 3. its spot on the wall -->
+    <div class="panel done" id="done" hidden>
+      <p class="eyebrow">Its spot on the wall</p>
+      <p class="spot" id="spot">A-1</p>
+      <p>Write <b id="spot2">A-1</b> on the back of the note and stick it in that spot.</p>
+      <div class="row2">
+        <button class="bigbtn" type="button" id="next">Next note <kbd>Space</kbd></button>
+        <button class="ghostbtn" type="button" id="undo">Undo</button>
+      </div>
+    </div>
+
+    <p class="msg" id="msg" role="status" hidden></p>
+  </aside>
+</main>
+
+<script src="/assets/common.js"></script>
+<script src="capture.js"></script>
+</body>
+</html>

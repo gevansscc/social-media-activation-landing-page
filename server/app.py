@@ -87,6 +87,8 @@ DEFAULT_SETTINGS = {
     "afterglow_ask": True,      # upload page asks guests whether their post may stay in the afterglow
     "reactions_on": False,      # guests tap reactions on the upload page; they float up on the screens below
     "reactions_screens": "projector",   # projector (?reel=projector), posters (?posters=...) or all (every wall screen)
+    # The post-it wall: drawings captured at the station (web/capture/), each given a spot on the real wall's grid
+    "notes": {"rows": 12, "cols": 20, "order": "center"},   # order: center (outward from the middle) or rows
     "afterglow_social": True,   # include approved hashtag posts from the social networks (credited, linked)
     "afterglow_noindex": True,  # ask search engines not to list the afterglow
     "afterglow_posters": True,  # include the poster reel (the students' motion posters, credited)
@@ -523,6 +525,160 @@ def reaction_item_info(item):
     return {"label": who, "sub": (text[:70] + ("…" if len(text) > 70 else "")) or p["media_type"], "thumb": thumb}
 
 
+# ---------------------------------------------------------------- the post-it wall
+# Guests draw on a sticky note; a student lays it in the jig under the camera at the capture station
+# (web/capture/, opened from a private link in the admin page). The page squares the note up and sends it;
+# the server gives it the next free spot on the real wall's grid ("C-14"), which the student writes on the back.
+# No moderation queue: students are doing the capturing. The admin page can take one off again.
+
+NOTE_SIZE = 1200            # px, the squared-up drawing (the thumbnail is 320)
+NOTE_UNDO_SECONDS = 300     # the capture page can take back its own capture for this long
+NOTES_MAX_GRID = 60         # rows and columns, each
+
+
+def notes_settings(s=None):
+    n = (s or get_settings()).get("notes") or {}
+    rows = max(1, min(NOTES_MAX_GRID, int(n.get("rows") or 12)))
+    cols = max(1, min(NOTES_MAX_GRID, int(n.get("cols") or 20)))
+    return {"rows": rows, "cols": cols, "order": n.get("order") if n.get("order") in ("center", "rows") else "center"}
+
+
+def spot_label(row, col):
+    """Row 0, column 0 is "A-1"; after Z come AA, AB..."""
+    letters = ""
+    r = row
+    while True:
+        letters = chr(65 + r % 26) + letters
+        r = r // 26 - 1
+        if r < 0:
+            break
+    return f"{letters}-{col + 1}"
+
+
+def spot_order(rows, cols, order):
+    """Every spot on the grid, in the order they fill."""
+    spots = [(r, c) for r in range(rows) for c in range(cols)]
+    if order == "rows":
+        return spots
+    # Outward from the middle in rings, so the wall looks composed at every stage of the night. Columns count a little
+    # less than rows (walls are wider than tall), and at the same distance opposite spots come in pairs (left, right),
+    # so it grows evenly instead of spiralling to one side.
+    import math
+    cr, cc = (rows - 1) / 2, (cols - 1) / 2
+
+    def key(p):
+        dr, dc = p[0] - cr, p[1] - cc
+        ang = math.atan2(dr, dc)
+        return (round(math.hypot(dr, dc * 0.92), 3), round(ang % math.pi, 3), ang)
+    return sorted(spots, key=key)
+
+
+def next_spot(settings=None):
+    """The next free spot, or None when the wall is full. Call with DB_LOCK held."""
+    ns = notes_settings(settings)
+    taken = {(r["row"], r["col"]) for r in DB.execute("SELECT row, col FROM notes WHERE removed=0")}
+    for p in spot_order(ns["rows"], ns["cols"], ns["order"]):
+        if p not in taken:
+            return p
+    return None
+
+
+def note_public(r):
+    return {"id": r["id"], "spot": spot_label(r["row"], r["col"]), "row": r["row"], "col": r["col"], "name": r["name"],
+            "image": "/media/" + r["file"] if r["file"] else None, "thumb": "/media/" + r["thumb"] if r["thumb"] else None,
+            "ts": r["ts"]}
+
+
+def capture_key(new=False):
+    """The secret in the capture link. A new one stops every old link working."""
+    k = None if new else state_get("capture_key")
+    if not k:
+        k = secrets.token_urlsafe(12)
+        state_set("capture_key", k)
+    return k
+
+
+def check_capture_key(k):
+    if not k or not hmac.compare_digest(str(k).encode(), capture_key().encode()):
+        raise ApiError(403, "This capture link doesn't work any more. Ask for the new one: it's in the admin page, "
+                            "under Post-it wall.")
+
+
+def save_note_image(raw, nid):
+    """The squared-up drawing from the capture page: at most NOTE_SIZE, no hidden details, plus a thumbnail."""
+    ext, kind = sniff_media(raw[:16])
+    if kind != "image" or ext not in ("jpg", "png", "webp"):
+        raise ApiError(400, "That isn't a photo")
+    name, thumb = f"note-{nid}.jpg", f"note-{nid}-t.jpg"
+    src = MEDIA_DIR / f"note-{nid}.part.{ext}"
+    src.write_bytes(raw)
+    try:
+        if not video_tools():
+            if ext != "jpg":
+                raise ApiError(400, "Without ffmpeg on the server, captures must be JPEG")
+            src.replace(MEDIA_DIR / name)
+            return name, name
+        sq = f"scale={NOTE_SIZE}:{NOTE_SIZE}:force_original_aspect_ratio=decrease"
+        for out, vf, q in ((name, sq, "2"), (thumb, "scale=320:-2", "4")):
+            subprocess.run([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+                            "-frames:v", "1", "-map_metadata", "-1", "-vf", vf, "-q:v", q, "-update", "1",
+                            str(MEDIA_DIR / out)], capture_output=True, timeout=60, check=True)
+        return name, thumb
+    except subprocess.SubprocessError:
+        raise ApiError(400, "That photo couldn't be read. Try again.") from None
+    finally:
+        src.unlink(missing_ok=True)
+
+
+def add_note(raw, name="", archive_ok=False, device="", now=None):
+    nid = secrets.token_hex(6)
+    file, thumb = save_note_image(raw, nid)
+    with DB_LOCK:
+        spot = next_spot()
+        if spot is None:
+            for f in {file, thumb}:
+                (MEDIA_DIR / f).unlink(missing_ok=True)
+            raise ApiError(409, "The wall is full. Add rows or columns in the admin page (Post-it wall).")
+        DB.execute("INSERT INTO notes (id, row, col, name, archive_ok, file, thumb, device, ts) VALUES (?,?,?,?,?,?,?,?,?)",
+                   (nid, spot[0], spot[1], strip_html(name)[:60].strip(), 1 if archive_ok else 0, file, thumb,
+                    device[:40], now or time.time()))
+        DB.commit()
+        r = DB.execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone()
+    return note_public(r)
+
+
+def remove_note(nid, removed=True):
+    """Off the digital wall (its spot goes to the next capture). Kept, so it can be put back while its spot is free."""
+    with DB_LOCK:
+        r = DB.execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone()
+        if not r:
+            raise ApiError(404, "No such note")
+        if not removed and DB.execute("SELECT 1 FROM notes WHERE removed=0 AND row=? AND col=? AND id!=?",
+                                      (r["row"], r["col"], nid)).fetchone():
+            raise ApiError(409, f"Spot {spot_label(r['row'], r['col'])} has been given to another note since.")
+        DB.execute("UPDATE notes SET removed=? WHERE id=?", (1 if removed else 0, nid))
+        DB.commit()
+
+
+def notes_status():
+    with DB_LOCK:
+        n = DB.execute("SELECT COUNT(*) FROM notes WHERE removed=0").fetchone()[0]
+        spot = next_spot()
+    ns = notes_settings()
+    return {"count": n, "spots": ns["rows"] * ns["cols"], "next": spot_label(*spot) if spot else None}
+
+
+def notes_admin():
+    with DB_LOCK:
+        rows = DB.execute("SELECT * FROM notes ORDER BY ts DESC").fetchall()
+    out = []
+    for r in rows:
+        p = note_public(r)
+        p.update(removed=bool(r["removed"]), archive_ok=bool(r["archive_ok"]), device=r["device"])
+        out.append(p)
+    return dict(notes_status(), notes=out, settings=notes_settings(), key=capture_key())
+
+
 def reaction_counts(prefix=""):
     """{item: [count of each reaction]} for the items starting with `prefix`."""
     with DB_LOCK:
@@ -708,6 +864,16 @@ def db_init():
                 ts REAL, kind INTEGER, screen TEXT, item TEXT
             );
             CREATE INDEX IF NOT EXISTS reactions_item ON reactions(item);
+            CREATE TABLE IF NOT EXISTS notes (           -- the post-it wall: one drawing, its spot on the grid
+                id TEXT PRIMARY KEY,
+                row INTEGER NOT NULL, col INTEGER NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                archive_ok INTEGER NOT NULL DEFAULT 0,
+                file TEXT, thumb TEXT,
+                device TEXT NOT NULL DEFAULT '',
+                ts REAL NOT NULL,
+                removed INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS blocked_authors (
                 source TEXT, handle TEXT, created_at TEXT, PRIMARY KEY (source, handle)
             );
@@ -2206,6 +2372,19 @@ class Handler(BaseHTTPRequestHandler):
             screen = (qs.get("screen") or [""])[0][:40] or self.client_ip()
             note_showing(screen, (qs.get("showing") or [""])[0][:200])
             return self.send_json(reactions_since(since))
+        if path.startswith("/api/capture"):
+            return self.route_capture(method, path, qs)
+        if key == ("GET", "/api/admin/notes"):
+            return self.send_json(notes_admin())
+        if key == ("POST", "/api/admin/notes/new-link"):
+            capture_key(new=True)
+            return self.send_json(notes_admin())
+        if key == ("POST", "/api/admin/notes/remove"):
+            body = self.read_json()
+            remove_note(str(body.get("id", "")), bool(body.get("removed", True)))
+            return self.send_json(notes_admin())
+        if key == ("POST", "/api/admin/notes/settings"):
+            return self.api_notes_settings()
         if key == ("GET", "/api/branding/logo.png"):
             # The show's logo, for the wall (it's public anyway: on every screen). Versioned by ?v=, so cached.
             if not logo_info():
@@ -2414,6 +2593,61 @@ class Handler(BaseHTTPRequestHandler):
         if fields:
             poster_update(pid, **fields)
         return rk
+
+    def route_capture(self, method, path, qs):
+        """The capture station's calls. The key from the private link comes in a header (or ?k= for a GET)."""
+        check_capture_key(self.headers.get("X-Capture-Key") or (qs.get("k") or [""])[0])
+        if (method, path) == ("GET", "/api/capture/status"):
+            return self.send_json(notes_status())
+        if (method, path) == ("POST", "/api/capture"):
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                raise ApiError(400, "Send it from the capture page")
+            body = self.read_json()
+            m = re.match(r"^data:image/(jpeg|png|webp);base64,(.*)$", str(body.get("image", "")), re.S)
+            if not m:
+                raise ApiError(400, "No photo came through. Try again.")
+            try:
+                raw = base64.b64decode(m.group(2), validate=False)
+            except ValueError:
+                raise ApiError(400, "That photo couldn't be read. Try again.") from None
+            note = add_note(raw, str(body.get("name", "")), bool(body.get("archive_ok")), str(body.get("device", "")))
+            log(f"post-it wall: {note['spot']} captured")
+            return self.send_json(dict(note, **notes_status()))
+        if (method, path) == ("POST", "/api/capture/undo"):
+            nid = str(self.read_json().get("id", ""))
+            with DB_LOCK:
+                r = DB.execute("SELECT ts FROM notes WHERE id=? AND removed=0", (nid,)).fetchone()
+            if not r or time.time() - r["ts"] > NOTE_UNDO_SECONDS:
+                raise ApiError(409, "That one can't be taken back from here any more: ask someone with the admin page.")
+            remove_note(nid)
+            return self.send_json(notes_status())
+        raise ApiError(404, "Not found")
+
+    def api_notes_settings(self):
+        body = self.read_json()
+        s = get_settings()
+        n = notes_settings(s)
+        for k in ("rows", "cols"):
+            if k in body:
+                try:
+                    n[k] = int(body[k])
+                except (TypeError, ValueError):
+                    raise ApiError(400, "Rows and columns must be numbers") from None
+                if not 1 <= n[k] <= NOTES_MAX_GRID:
+                    raise ApiError(400, f"Rows and columns: 1 to {NOTES_MAX_GRID} each")
+        if "order" in body:
+            if body["order"] not in ("center", "rows"):
+                raise ApiError(400, "Fill order: from the middle, or row by row")
+            n["order"] = body["order"]
+        with DB_LOCK:
+            out = DB.execute("SELECT row, col FROM notes WHERE removed=0 AND (row>=? OR col>=?)",
+                             (n["rows"], n["cols"])).fetchall()
+        if out:
+            raise ApiError(409, f"{len(out)} note{'s are' if len(out) > 1 else ' is'} outside that size "
+                                f"(e.g. {spot_label(out[0]['row'], out[0]['col'])}). Keep the grid at least that big.")
+        s["notes"] = n
+        save_settings(s)
+        return self.send_json(notes_admin())
 
     def api_reel_settings(self, rk="posters"):
         body = self.read_json()
@@ -2904,7 +3138,7 @@ class Handler(BaseHTTPRequestHandler):
     def route_static(self, path):
         if path in ("/", ""):
             return self.redirect("/display/")
-        if path in ("/admin", "/display", "/submit", "/listen", "/admin/afterglow", "/admin/cards"):
+        if path in ("/admin", "/display", "/submit", "/listen", "/capture", "/admin/afterglow", "/admin/cards"):
             return self.redirect(path + "/")
         if path.startswith("/admin/afterglow/"):
             # Preview of the last afterglow build (behind the moderator password, like the rest of /admin).

@@ -524,6 +524,40 @@ Guests tap a reaction on the upload page (a heart, fire or thumbs up) and it flo
 - **What got reactions:** each tap is noted with what the reaction screens were showing a second before it (people react a moment late): a poster or slide, a post, a tagged video or a Moment. **See what got reactions** lists the top 15 with a thumbnail and the count of each icon; **Download every tap (CSV)** gives every tap with its time, screen and what was on it, for a spreadsheet: for a poster or slide, which reel, its row number in the admin page and its original file name. Each row in **Posters** and **Projector** also shows its own count. With two reaction screens showing different things, a tap counts for both. A tap right as a slide changes can land on its neighbour. **Clear** empties it: do that after testing, before the show.
 - **On the upload Wi-Fi** this is one more address on the sealed upload site (`/api/react`), rate limited by nginx too. Rerun `setup-shared.sh` (Mac mini) or `setup-hotspot.sh` (Pi) after updating, so the guest site gets it.
 
+### Post-it wall: drawings captured into a digital twin of a real wall
+
+Guests draw on a sticky note with a marker or pen. A student lays it in the **jig** under the overhead camera and captures it. GradWall squares the note up and gives it the next free **spot** on the wall's grid, like **C-14**. The student writes that on the back of the note and the guest sticks it in that spot, so the digital wall matches the real one, note for note. There's no queue to approve: students do the capturing. (The projector reveal and the afterglow wall come next; for now the drawings collect in the admin page.)
+
+**The capture link.** Open **Post-it wall** at the top of the admin page and click **Show the link**: a QR code and the link (`…/capture/?k=…`). Anyone with it can capture, so it lives only in the admin page. Scan it with a student's phone, or open it on the station computer. If it gets out, **New link** stops every copy of the old one at once; open the new one on each device again. The capture page works only on the staff network: the upload Wi-Fi's sealed site doesn't have it.
+
+**The grid.** In the same dialog: **Rows** (letters, top to bottom) and **Columns** (numbers, left to right), up to 60 × 60, and the **fill order**: **from the middle outward** (default: the wall looks composed at every stage of the night) or **row by row**. Mark the real wall with the same grid (painter's tape, or small labels down the side and along the top). Notes already up keep their spots when you change it, and the grid can't shrink smaller than they need. The map in the dialog shows the wall as it fills; click a note to see it large or **Take it off the wall** (its spot goes to the next capture, so take the paper note down too).
+
+**Capturing on the station computer (the Q190 and the overhead camera).**
+
+1. Open the link in Chrome, allow the camera, and pick it under **Camera** if there's more than one.
+2. Lay a note in the jig and **drag the four dots onto the jig's corners**. The two filled dots are the top of the drawing. This is remembered on that computer: do it once.
+3. **Space** captures; check the squared-up drawing, add the guest's name if they want one, tick **They'd like it kept in the online archive** only if they said yes, and press **Enter** to send. **Esc** retakes. **↻ Turn** rotates it if the jig's top is on another side (also remembered).
+4. The spot appears large: **C-14**. **Space** for the next note. **Undo** takes back a mistake for 5 minutes.
+
+**The live camera needs `https://`.** Browsers only allow cameras on secure pages. Either turn on HTTPS for the staff network (section 3, A4) and install the show's certificate on the station computer, or start Chrome on it with this one address treated as secure (Ubuntu; use your staff address):
+
+```bash
+google-chrome --unsafely-treat-insecure-origin-as-secure=http://gradshow.internal --user-data-dir="$HOME/.gradwall-capture"
+```
+
+Until then the station computer can use photos too.
+
+**Capturing with a phone.** Open the link (scan the QR code). **Take a photo of the note** opens the phone's own camera, which works over plain `http://`. Drag the dots onto the note's corners (they start where they were last time), tap **Use this**, then send as above. A phone on a stand over the jig makes the dots stay put.
+
+**For consistent pictures:**
+
+- Put **Darken faint lines** on for ballpoint drawings; markers usually don't need it. It's remembered per device.
+- Light the jig evenly from two sides (two small LED lights at 45°) so glossy marker ink doesn't glare.
+- Tick **Lock the light and colour** once the picture looks right, if the camera allows it; otherwise set exposure and white balance in the camera's own settings, so colours don't drift between notes.
+- Give out black fine-tip markers: they read best on screen.
+
+Each drawing is stored as a 1200 × 1200 JPEG with a thumbnail, without any hidden details.
+
 ### Voice messages
 
 Guests can leave a voice message of up to a minute (**Longest voice message**, Settings › Upload page).
@@ -700,6 +734,7 @@ web/admin/cards/           printable afterglow QR cards
 web/admin/sign/            printable upload sign (poster or table tent) with the QR code and house rules
 web/submit/                phone upload page (photos, videos, voice messages)
 web/listen/                listening station for voice messages, and the voice booth (?booth=1)
+web/capture/               post-it wall capture station (opened from the private link in the admin page)
 web/assets/                shared CSS, helpers, fonts, QR generator (qrcode-generator, MIT)
 deploy/nginx-gradwall.conf nginx site
 deploy/gradwall.service    systemd service
@@ -724,4 +759,5 @@ tests/test_host.py         tests: clock, backups and shut down, without root (py
 tests/test_posters.py      tests: the poster reel's timeline, upload, conversion and controls (python3 tests/test_posters.py)
 tests/test_reel_lanes.py   tests: each poster screen its own posters, tagged videos on all of them together
 tests/test_reactions.py    tests: live reactions (limits, flood, settings)
+tests/test_notes.py        tests: post-it wall (spots, the capture link, captures, undo, taking one off)
 ```

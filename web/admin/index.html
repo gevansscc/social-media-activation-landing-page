@@ -29,6 +29,7 @@
     <button class="ghost" id="momentBtn" title="Put one thing on every screen at once">Moment</button>
     <button class="ghost reel-btn" id="postersBtn" title="The students' motion posters on the poster screens"><i></i><span>Posters</span></button>
     <button class="ghost reel-btn" id="projectorBtn" title="Images and videos on the projector, between turns of the wall"><i></i><span>Projector</span></button>
+    <button class="ghost" id="notesBtn" title="Drawings captured at the post-it station, and the capture link">Post-it wall</button>
     <button class="wall-state" id="pauseBtn" title="Hide every post from the wall at once">
       <i></i><span>Wall is live</span>
     </button>
@@ -89,6 +90,54 @@
     <tbody id="screensBody"></tbody>
   </table>
   <div class="screens-foot"><button type="button" class="ghost" id="forgetScreens">Clear list</button></div>
+</dialog>
+
+<dialog id="notesDlg" class="notes-dlg">
+  <button class="close" data-close aria-label="Close">×</button>
+  <h2>Post-it wall</h2>
+  <p class="hint">Guests draw on a sticky note; a student lays it in the jig at the capture station and captures it. Each
+    drawing gets the next free spot on the wall's grid (like <b>C-14</b>), which goes on the back of the note before it's
+    stuck up. Captures go straight on: there's no queue to approve, but you can take one off here.</p>
+
+  <div class="notes-link">
+    <div class="notes-link-head">
+      <div><b>The capture link</b>
+        <p class="hint">Anyone with it can capture, so share it only with the students at the station. It works only on the
+          staff network.</p></div>
+      <button type="button" class="ghost" id="notesShowLink">Show the link</button>
+    </div>
+    <div class="notes-link-body" id="notesLinkBody" hidden>
+      <div class="notes-qr" id="notesQr"></div>
+      <div>
+        <p class="hint">Scan it with a student's phone, or open it on the station computer.</p>
+        <code id="notesLink"></code>
+        <div class="react-actions">
+          <button type="button" class="ghost" id="notesCopy">Copy</button>
+          <button type="button" class="ghost danger" id="notesNewLink">New link</button>
+        </div>
+        <p class="hint" id="notesHttps"></p>
+        <p class="hint">If it gets out, <b>New link</b> stops every copy of the old one at once; then open the new one on
+          each device again.</p>
+      </div>
+    </div>
+  </div>
+
+  <form class="notes-grid-form" id="notesForm">
+    <label>Rows <input type="number" name="rows" min="1" max="60" required></label>
+    <label>Columns <input type="number" name="cols" min="1" max="60" required></label>
+    <label>Fill <select name="order">
+      <option value="center">from the middle outward</option>
+      <option value="rows">row by row (A-1, A-2…)</option>
+    </select></label>
+    <button type="submit" class="ghost">Save</button>
+    <p class="hint" id="notesUsed"></p>
+  </form>
+  <p class="hint">Rows are letters, top to bottom; columns are numbers, left to right. Changing the size or order
+    only affects notes captured after that: the ones on the wall keep their spots.</p>
+
+  <div class="notes-map" id="notesMap" aria-label="The wall"></div>
+  <h3 class="notes-h">Captured</h3>
+  <ol class="notes-list" id="notesList"></ol>
 </dialog>
 
 <dialog id="momentDlg" class="moment-dlg">
@@ -443,6 +492,7 @@
   </form>
 </aside>
 
+<script src="/assets/qrcode.js"></script>
 <script src="/assets/common.js"></script>
 <script src="admin.js"></script>
 </body>

@@ -1063,6 +1063,111 @@
     $("postersDlg").showModal();
     loadPosters();
   }
+  // ------------------------------------------------------------ post-it wall
+  let notesTimer = null, notesData = null;
+  const capLink = k => `${location.origin}/capture/?k=${encodeURIComponent(k)}`;
+
+  function renderNotes(d) {
+    notesData = d;
+    const f = $("notesForm").elements, ns = d.settings;
+    if (!$("notesForm").contains(document.activeElement)) { f.rows.value = ns.rows; f.cols.value = ns.cols; f.order.value = ns.order; }
+    $("notesUsed").textContent = `${d.count} of ${d.spots} spots used` + (d.next ? ` · next: ${d.next}` : " · the wall is full");
+    // the link (only drawn while it's shown)
+    if (!$("notesLinkBody").hidden) {
+      const link = capLink(d.key);
+      if ($("notesLink").textContent !== link) {
+        $("notesLink").textContent = link;
+        $("notesQr").innerHTML = GW.qrSvg(link, "#000", "#fff");
+      }
+    }
+    // the wall, as a map
+    const map = $("notesMap"), on = d.notes.filter(n => !n.removed), at = {};
+    on.forEach(n => { at[n.row + "," + n.col] = n; });
+    map.style.gridTemplateColumns = `repeat(${ns.cols}, 1fr)`;
+    map.textContent = "";
+    for (let r = 0; r < ns.rows; r++) for (let c = 0; c < ns.cols; c++) {
+      const n = at[r + "," + c], cell = el("div", "nm-cell" + (n ? " on" : ""));
+      cell.title = n ? `${n.spot}${n.name ? " · " + n.name : ""}` : spotLabel(r, c);
+      if (n) { const i = el("img"); i.src = n.thumb; i.alt = ""; i.loading = "lazy"; cell.append(i); cell.onclick = () => showNote(n); }
+      map.append(cell);
+    }
+    // the list, newest first
+    const list = $("notesList"); list.textContent = "";
+    if (!d.notes.length) list.append(el("li", "hint", "Nothing captured yet."));
+    d.notes.slice(0, 300).forEach(n => {
+      const li = el("li", n.removed ? "removed" : "");
+      const img = el("img"); img.src = n.thumb; img.alt = ""; img.loading = "lazy"; img.onclick = () => showNote(n);
+      const txt = el("div");
+      txt.append(el("b", null, n.spot), el("span", null, n.name || "no name"),
+        el("small", "hint", `${GW.timeAgo(new Date(n.ts * 1000).toISOString())} · ${n.device || ""}` +
+          (n.archive_ok ? " · keep in the archive" : "") + (n.removed ? " · taken off" : "")));
+      const b = el("button", "ghost" + (n.removed ? "" : " danger"), n.removed ? "Put back" : "Take off");
+      b.type = "button"; b.onclick = () => noteRemove(n, !n.removed);
+      li.append(img, txt, b); list.append(li);
+    });
+  }
+
+  function spotLabel(r, c) {
+    let s = "", x = r;
+    for (;;) { s = String.fromCharCode(65 + x % 26) + s; x = Math.floor(x / 26) - 1; if (x < 0) break; }
+    return `${s}-${c + 1}`;
+  }
+
+  function showNote(n) {
+    const img = el("img"); img.src = n.image; img.alt = n.name || n.spot;
+    $("lbMedia").textContent = ""; $("lbMedia").append(img);
+    const body = $("lbBody"); body.textContent = "";
+    const who = el("div", "who"); who.append(el("b", null, n.spot)); if (n.name) who.append(el("span", null, n.name));
+    const b = el("button", "ghost" + (n.removed ? "" : " danger"), n.removed ? "Put it back" : "Take it off the wall"); b.type = "button";
+    b.onclick = () => { $("lightbox").close(); noteRemove(n, !n.removed); };
+    const acts = el("div", "acts"); acts.append(b);
+    body.append(who, el("div", "meta", new Date(n.ts * 1000).toLocaleString() + (n.archive_ok ? " · keep in the archive" : "")), acts);
+    $("lightbox").showModal();
+  }
+
+  async function noteRemove(n, removed) {
+    try {
+      renderNotes(await api("/api/admin/notes/remove", { id: n.id, removed }));
+      if (removed) toast(`${n.spot} taken off. Take the paper note down too: its spot goes to the next one.`,
+        () => noteRemove(n, false));
+      else toast(`${n.spot} is back on the wall.`);
+    } catch (e) { toast(e.message, null, true); }
+  }
+
+  async function loadNotes() { try { renderNotes(await api("/api/admin/notes")); } catch (e) { toast(e.message, null, true); } }
+
+  $("notesBtn").onclick = () => {
+    $("notesLinkBody").hidden = true; $("notesShowLink").textContent = "Show the link";
+    loadNotes(); $("notesDlg").showModal();
+    clearInterval(notesTimer); notesTimer = setInterval(() => { if ($("notesDlg").open) loadNotes(); }, 5000);
+  };
+  $("notesDlg").addEventListener("close", () => clearInterval(notesTimer));
+  $("notesShowLink").onclick = () => {
+    const body = $("notesLinkBody"); body.hidden = !body.hidden;
+    $("notesShowLink").textContent = body.hidden ? "Show the link" : "Hide the link";
+    $("notesHttps").textContent = location.protocol === "https:" ? "" :
+      "Phones capture with their own camera app, so this link works as it is. The station computer's live camera needs " +
+      "the page on https:// (see the README, \"Post-it wall\"); until then it can use photos too.";
+    if (notesData) renderNotes(notesData);
+  };
+  $("notesCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("notesLink").textContent); toast("Link copied"); }
+    catch (e) { toast("Select the link and copy it", null, true); }
+  };
+  $("notesNewLink").onclick = async () => {
+    if (!confirm("Make a new capture link? Every phone and computer with the old one stops working until you open the new one on it.")) return;
+    try { renderNotes(await api("/api/admin/notes/new-link", {})); toast("New link made. The old one no longer works."); }
+    catch (e) { toast(e.message, null, true); }
+  };
+  $("notesForm").onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    try {
+      renderNotes(await api("/api/admin/notes/settings", { rows: +f.rows.value, cols: +f.cols.value, order: f.order.value }));
+      toast("Saved");
+    } catch (err) { toast(err.message, null, true); }
+  };
+
   $("postersBtn").onclick = () => openReel("posters");
   $("projectorBtn").onclick = () => openReel("projector");
   $("postersDlg").addEventListener("close", () => clearTimeout(postersTimer));
