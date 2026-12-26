@@ -514,6 +514,15 @@ For a guest: tap **Add a photo or video**, pick a clip, and send. A progress bar
 
 To turn videos off, untick **Allow videos** in Settings. The upload page then offers photos only. If `ffmpeg` is missing, videos switch off by themselves and Settings says so.
 
+### Live reactions
+
+Guests tap a reaction on the upload page (a heart, flame, star, bolt, sparkle or grad cap) and it floats up on the screens, in the show's accent colour and white. They're drawn by GradWall rather than emoji, so they look the same on every phone, the Pi and the BrightSigns.
+
+- **Turn it on:** **Settings → Live reactions → Guests can send reactions**. It's off until you turn it on; the buttons appear at the top of the upload page within a few seconds, and vanish when you turn it off.
+- **Where they show:** **the projector** (screens with `reel=projector`; the default, and the best place: everyone sees it together), **the poster screens** (`posters=1` or `2`), or **every wall screen**. The Surface Hub's listening station never shows them. They pause with the wall (**Wall is hidden**).
+- **No moderation needed:** there's no text and nothing is kept, apart from a count in Settings. Each phone can send about one a second (40 a minute at most), and a flood is thinned out so the screen stays calm: never more than 45 on screen at once.
+- **On the upload Wi-Fi** this is one more address on the sealed upload site (`/api/react`), rate limited by nginx too. Rerun `setup-shared.sh` (Mac mini) or `setup-hotspot.sh` (Pi) after updating, so the guest site gets it.
+
 ### Voice messages
 
 Guests can leave a voice message of up to a minute (**Longest voice message**, Settings › Upload page).
@@ -713,4 +722,5 @@ tests/test_sources.py      tests: parsers, media, afterglow, moments (python3 te
 tests/test_host.py         tests: clock, backups and shut down, without root (python3 tests/test_host.py)
 tests/test_posters.py      tests: the poster reel's timeline, upload, conversion and controls (python3 tests/test_posters.py)
 tests/test_reel_lanes.py   tests: each poster screen its own posters, tagged videos on all of them together
+tests/test_reactions.py    tests: live reactions (limits, flood, settings)
 ```

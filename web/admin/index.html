@@ -367,6 +367,21 @@
     </section>
 
     <section>
+      <h3>Live reactions</h3>
+      <p class="hint">Guests tap a reaction on the upload page (a heart, flame, star, bolt, sparkle or grad cap) and it
+        floats up on the screens, in the show's colours. There's no text, so nothing to check. Each phone can send about
+        one a second; a flood is thinned out so the screen stays calm.</p>
+      <label class="switch"><input type="checkbox" name="reactions_on"> Guests can send reactions</label>
+      <label>Show them on
+        <select name="reactions_screens">
+          <option value="projector">the projector (?reel=projector)</option>
+          <option value="posters">the poster screens (?posters=…)</option>
+          <option value="all">every wall screen</option>
+        </select></label>
+      <p class="hint" id="reactCount"></p>
+    </section>
+
+    <section>
       <h3>Afterglow: the archive after the show</h3>
       <p class="hint">A website of everything from the show (photos, videos, voice messages and words) that you can put
         online or hand out on a USB stick. It has the show's title, hashtag and accent colour, and works without this Pi.</p>

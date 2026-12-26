@@ -792,9 +792,54 @@
     setTimeout(() => { if (reelUp && turn === creditTurn) box.classList.add("on"); }, 700);
   }
 
+  // ------------------------------------------------------------ live reactions (guests tap them on the upload page)
+  const reactBox = $("reacts");
+  let reactSeq = null, reactTimer = 0, reactOn = false;
+  function reactsWanted() {
+    const where = cfg && !cfg.paused ? cfg.reactions : "";
+    return where === "all" || (where === "projector" && REEL === "projector") || (where === "posters" && REEL === "posters");
+  }
+  function setReacts() {
+    const want = reactsWanted();
+    if (want === reactOn) return;
+    reactOn = want; reactSeq = null;
+    clearTimeout(reactTimer);
+    if (want) pollReacts();
+  }
+  async function pollReacts() {
+    if (!reactOn) return;
+    try {
+      const r = await fetch("/api/reactions" + (reactSeq == null ? "" : "?since=" + reactSeq), { cache: "no-store" });
+      const d = await r.json();
+      reactSeq = d.seq;
+      d.items.forEach((k, n) => setTimeout(() => floatReaction(k), n * 1400 / Math.max(1, d.items.length) + Math.random() * 200));
+    } catch (e) { /* the next poll tries again */ }
+    reactTimer = setTimeout(pollReacts, 1500);
+  }
+  function floatReaction(k) {
+    if (!reactOn || reactBox.childElementCount > 45) return;     // a flood: the screen stays calm
+    const W = stage.clientWidth, H = stage.clientHeight, short = Math.min(W, H);
+    const size = Math.round(short * (0.07 + Math.random() * 0.06));
+    const n = document.createElement("div");
+    n.className = "react";
+    n.style.width = n.style.height = size + "px";
+    n.style.left = Math.round(W * (0.06 + Math.random() * 0.88) - size / 2) + "px";
+    n.innerHTML = GW.reactionSvg(k, Math.random() < 0.65 ? "var(--accent)" : "#f3f1ec");
+    reactBox.appendChild(n);
+    const rise = H * (0.55 + Math.random() * 0.35), sway = (Math.random() - 0.5) * short * 0.16, turn = (Math.random() - 0.5) * 40;
+    n.animate([
+      { transform: "translate(0, 0) scale(.4) rotate(0deg)", opacity: 0 },
+      { transform: `translate(${sway * 0.4}px, ${-rise * 0.15}px) scale(1.1) rotate(${turn * 0.3}deg)`, opacity: 1, offset: 0.12 },
+      { transform: `translate(${-sway * 0.5}px, ${-rise * 0.55}px) scale(1) rotate(${-turn * 0.5}deg)`, opacity: 1, offset: 0.6 },
+      { transform: `translate(${sway}px, ${-rise}px) scale(.9) rotate(${turn}deg)`, opacity: 0 },
+    ], { duration: 3800 + Math.random() * 1800, easing: "cubic-bezier(.25,.6,.35,1)", fill: "forwards" }).finished
+      .then(() => n.remove(), () => n.remove());
+  }
+
   // ------------------------------------------------------------ data
   function apply(data, fromCache) {
     cfg = data.config;
+    setReacts();
     total = data.total || 0;
     const incoming = data.posts || [];
     const ids = new Set(incoming.map(p => p.id));

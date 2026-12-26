@@ -239,6 +239,11 @@ body.no-cursor, body.no-cursor * { cursor: none !important; }
   text-align: right; overflow-wrap: anywhere; }
 .no-blur .r-credit { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(0,0,0,.78); }
 
+/* ---------------------------------------------------------------- live reactions, floating up */
+.reacts { position: absolute; inset: 0; z-index: 10; pointer-events: none; overflow: hidden; }
+.react { position: absolute; bottom: -160px; will-change: transform, opacity; filter: drop-shadow(0 6px 18px rgba(0,0,0,.45)); }
+.react svg { display: block; width: 100%; height: 100%; }
+
 /* ---------------------------------------------------------------- moments: the same thing on every screen */
 .moment { position: absolute; inset: 0; z-index: 9; background: var(--bg); overflow: hidden; }
 .moment[hidden] { display: none; }

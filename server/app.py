@@ -85,6 +85,8 @@ DEFAULT_SETTINGS = {
     "blocked_words": "",
     # Afterglow: the static archive site built after the show (server/afterglow.py)
     "afterglow_ask": True,      # upload page asks guests whether their post may stay in the afterglow
+    "reactions_on": False,      # guests tap reactions on the upload page; they float up on the screens below
+    "reactions_screens": "projector",   # projector (?reel=projector), posters (?posters=...) or all (every wall screen)
     "afterglow_social": True,   # include approved hashtag posts from the social networks (credited, linked)
     "afterglow_noindex": True,  # ask search engines not to list the afterglow
     "afterglow_posters": True,  # include the poster reel (the students' motion posters, credited)
@@ -420,6 +422,51 @@ def convert_audio(src, key, max_seconds, accent="#ff5a1f"):
         tmp.unlink(missing_ok=True)
         tmpgif.unlink(missing_ok=True)
     return out.name
+
+
+# ---------------------------------------------------------------- live reactions
+# Guests tap one of a few fixed reactions on the upload page (no text, so nothing to moderate); the screens chosen in
+# Settings poll for them and float them up. Kept in memory only: the last minute, and tonight's count.
+REACTION_COUNT = 6                     # heart, flame, star, bolt, sparkle, grad cap (drawn in web/assets/common.js)
+REACT_LOG = []                         # [(seq, time, kind)]
+REACT_STATE = {"seq": 0, "total": 0, "by_kind": [0] * REACTION_COUNT}
+REACT_HITS = {}                        # ip -> recent tap times
+REACT_LOCK = threading.Lock()
+
+
+def add_reaction(ip, kind, now=None):
+    """Returns None if it was taken, or why not."""
+    now = time.time() if now is None else now
+    with REACT_LOCK:
+        hits = [t for t in REACT_HITS.get(ip, []) if now - t < 60]
+        if hits and now - hits[-1] < 0.35 or len(hits) >= 40:
+            REACT_HITS[ip] = hits
+            return "slow down"
+        hits.append(now)
+        REACT_HITS[ip] = hits
+        if len(REACT_HITS) > 5000:                  # forget phones that went quiet
+            for k in [k for k, v in REACT_HITS.items() if not v or now - v[-1] > 60]:
+                del REACT_HITS[k]
+        REACT_STATE["seq"] += 1
+        REACT_STATE["total"] += 1
+        REACT_STATE["by_kind"][kind] += 1
+        REACT_LOG.append((REACT_STATE["seq"], now, kind))
+        while REACT_LOG and now - REACT_LOG[0][1] > 60:
+            REACT_LOG.pop(0)
+    return None
+
+
+def reactions_since(since, now=None):
+    """The reactions after `since` from the last 10 seconds (at most 60: a flood is thinned out)."""
+    now = time.time() if now is None else now
+    with REACT_LOCK:
+        seq = REACT_STATE["seq"]
+        if since is None or since > seq:
+            return {"seq": seq, "items": []}       # a screen that just started doesn't replay the past
+        items = [k for s, t, k in REACT_LOG if s > since and now - t < 10]
+    if len(items) > 60:
+        items = items[::max(2, len(items) // 60)][:60]
+    return {"seq": seq, "items": items}
 
 
 def run_ffmpeg(cmd, seconds, report, timeout):
@@ -2037,6 +2084,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_submit()
         if key == ("POST", "/api/submit-video"):
             return self.api_submit_video()
+        if key == ("POST", "/api/react"):
+            return self.api_react()
+        if key == ("GET", "/api/reactions"):
+            try:
+                since = int((qs.get("since") or [""])[0])
+            except ValueError:
+                since = None
+            return self.send_json(reactions_since(since))
         if key == ("GET", "/api/branding/logo.png"):
             # The show's logo, for the wall (it's public anyway: on every screen). Versioned by ?v=, so cached.
             if not logo_info():
@@ -2285,6 +2340,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg["submit_enabled"] = bool(s["sources"]["submit"].get("enabled"))
         cfg["video_enabled"] = videos_open(s)
         cfg["audio_enabled"] = audio_open(s)
+        cfg["reactions"] = s.get("reactions_screens", "projector") if s.get("reactions_on") else ""
         logo = logo_info()
         cfg["logo"] = f"/api/branding/logo.png?v={logo['v']}" if logo else None
         cfg["networks"] = [label for key, label in (("instagram", "Instagram"), ("bluesky", "Bluesky"), ("mastodon", "Mastodon"))
@@ -2343,7 +2399,23 @@ class Handler(BaseHTTPRequestHandler):
             "max_audio_seconds": max_audio_seconds(s),
             "max_video_mb": max_upload_bytes(s) // 1048576,
             "afterglow_ask": bool(s.get("afterglow_ask", True)),
+            "reactions": bool(s.get("reactions_on")),
         }})
+
+    def api_react(self):
+        s = get_settings()
+        if not s.get("reactions_on"):
+            raise ApiError(403, "Reactions are off right now")
+        try:
+            kind = int(self.read_json().get("r"))
+        except (TypeError, ValueError, AttributeError):
+            kind = -1
+        if not 0 <= kind < REACTION_COUNT:
+            raise ApiError(400, "Unknown reaction")
+        why = add_reaction(self.client_ip(), kind)
+        if why:
+            raise ApiError(429, "Easy! One at a time.")
+        return self.send_json({"ok": True})
 
     def api_submit(self):
         s = get_settings()
@@ -2589,9 +2661,13 @@ class Handler(BaseHTTPRequestHandler):
             cur["milestones"] = ", ".join(str(m) for m in parse_milestones(cur["milestones"]))
         for k in ("paused", "show_qr", "afterglow_ask", "afterglow_social", "afterglow_noindex", "afterglow_posters",
                   "afterglow_projector",
-                  "milestones_on", "booth_on"):
+                  "milestones_on", "booth_on", "reactions_on"):
             if k in body:
                 cur[k] = bool(body[k])
+        if "reactions_screens" in body:
+            if body["reactions_screens"] not in ("projector", "posters", "all"):
+                raise ApiError(400, "Show reactions on: the projector, the poster screens or every screen")
+            cur["reactions_screens"] = body["reactions_screens"]
         for src, fields in (body.get("sources") or {}).items():
             if src not in cur["sources"]:
                 continue
@@ -2865,6 +2941,7 @@ def stats():
     out.update({r["status"]: r["n"] for r in rows if r["status"] in out})
     out.update(flagged=flagged, pinned=pinned, all=out["pending"] + out["approved"] + out["rejected"],
                videos_processing=VIDEO_JOBS["queued"], video_progress=VIDEO_JOBS.get("progress"),
+               reactions_total=REACT_STATE["total"],
                takeover=takeover_admin())
     return out
 

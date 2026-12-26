@@ -44,6 +44,7 @@
     });
     document.title = (s.pending ? `(${s.pending}) ` : "") + "Moderation · GradWall";
     renderDeleteAll();
+    $("reactCount").textContent = s.reactions_total ? `${s.reactions_total} reaction${s.reactions_total === 1 ? "" : "s"} sent since the server started.` : "";
     const n = s.videos_processing || 0, busy = $("videoBusy");
     busy.hidden = !n;
     renderMoment(s.takeover);

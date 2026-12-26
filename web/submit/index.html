@@ -68,12 +68,28 @@
   .done p { color: #c9c6bf; }
   .ghost { background: transparent; color: #f3f1ec; border: 1px solid #3a3936; width: 100%; }
   .fine { margin: 26px 0 0; font-size: 13px; color: #8d8a84; }
+  .reactbar { margin: 22px 0 4px; }
+  .reactbar p { margin: 0 0 10px; font: 500 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #8d8a84; }
+  .rb-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  .rb { aspect-ratio: 1; padding: 22%; border: 1px solid #3a3936; border-radius: 14px; background: #151514; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  .rb:active { transform: scale(.9); background: #1f1e1c; }
+  .rb svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .rb.sent { animation: rbpop .45s ease-out; border-color: var(--accent); }
+  @keyframes rbpop { 0% { transform: scale(.85); } 45% { transform: scale(1.12); } 100% { transform: scale(1); } }
+  .rb-msg { min-height: 1.2em; margin: 8px 0 0 !important; text-transform: none !important; letter-spacing: 0 !important; font-size: 13px !important; }
 </style>
 </head>
 <body>
 <main>
   <p class="eyebrow" id="title">Grad Show</p>
   <div class="h1wrap"><h1 id="h1"><span>#</span><span id="tag" style="color:inherit"></span></h1></div>
+
+  <section class="reactbar" id="reactBar" hidden>
+    <p>Tap to send a reaction to the screens</p>
+    <div class="rb-row" id="reactRow"></div>
+    <p class="rb-msg" id="reactMsg" aria-live="polite"></p>
+  </section>
 
   <section id="formView">
     <p class="lede">Share a <span class="what">photo</span> from the show. After a quick check by our team, it appears on the big screen.</p>
@@ -129,6 +145,28 @@
   if (location.pathname === "/") $("hostName").textContent = location.host;
   else $("cnaHint").hidden = true;
 
+  // Live reactions: one tap, one icon floating up on the screens. No text, nothing kept.
+  function showReactions() {
+    const row = $("reactRow");
+    GW.REACTIONS.forEach((r, i) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "rb"; b.setAttribute("aria-label", r[0]);
+      b.addEventListener("animationend", () => b.classList.remove("sent"));
+      b.innerHTML = GW.reactionSvg(i, i % 2 ? "#f3f1ec" : "var(--accent)");
+      b.onclick = async () => {
+        b.classList.remove("sent"); void b.offsetWidth; b.classList.add("sent");
+        if (navigator.vibrate) navigator.vibrate(12);
+        try {
+          const res = await fetch("/api/react", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ r: i }) });
+          if (res.status === 403) { $("reactBar").hidden = true; return; }
+          $("reactMsg").textContent = res.status === 429 ? "Easy! One at a time." : "";
+        } catch (e) { $("reactMsg").textContent = "Couldn't send that. Still on the show's Wi-Fi?"; }
+      };
+      row.appendChild(b);
+    });
+    $("reactBar").hidden = false;
+  }
+
   fetch("/api/public-config").then(r => r.json()).then(d => {
     const c = d.config;
     GW.setAccent(c.accent);
@@ -139,6 +177,7 @@
     if (!c.submit_enabled) { $("formView").hidden = true; $("closedView").hidden = false; }
     maxMB = c.max_video_mb || 200;
     $("keepRow").hidden = !c.afterglow_ask;
+    if (c.reactions) showReactions();
     if (c.video_enabled) {
       videoOK = true; maxSecs = c.max_video_seconds || 20;
       $("file").accept = "image/*,video/*"; $("file").setAttribute("aria-label", "Choose a photo or video");

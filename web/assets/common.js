@@ -66,5 +66,20 @@
     return password ? `WIFI:T:WPA;S:${esc(ssid)};P:${esc(password)};;` : `WIFI:T:nopass;S:${esc(ssid)};;`;
   }
 
-  G.GW = { clockOffset: 0, wifiQrText, el, onColor, setAccent, timeAgo, richText, qrSvg, SOURCE_LABEL };
+  // Live reactions: drawn here (not emoji), so they look the same on every screen and phone, in the show's colours.
+  // The order is the server's: reaction 0 is the heart, and so on (REACTION_COUNT in server/app.py).
+  const REACTIONS = [
+    ["Love", "M12 21s-7.5-4.6-10-9.2C.3 8.4 2.3 4.5 6 4.5c2.2 0 3.6 1.2 6 3.6 2.4-2.4 3.8-3.6 6-3.6 3.7 0 5.7 3.9 4 7.3C19.5 16.4 12 21 12 21z"],
+    ["Fire", "M12 22c-4.4 0-7.5-3-7.5-7.2 0-3.6 2.4-6 4-8.3.4 2.2 1.6 3.6 3 4.2-.3-3.6 1.3-6.8 4.3-8.7-.4 3 1 5.3 2.6 7.4 1.2 1.6 1.6 3.2 1.6 5.4C20 19 16.4 22 12 22z"],
+    ["Star", "M12 2.5l2.9 6.2 6.8.8-5 4.6 1.4 6.7L12 17.4l-6.1 3.4 1.4-6.7-5-4.6 6.8-.8z"],
+    ["Wow", "M13.5 2 4 13.5h6.5L9 22l11-12.5h-6.8z"],
+    ["Sparkle", "M12 1.5c.9 5.6 4.9 9.6 10.5 10.5-5.6.9-9.6 4.9-10.5 10.5C11.1 16.9 7.1 12.9 1.5 12 7.1 11.1 11.1 7.1 12 1.5z"],
+    ["Congrats", "M12 3 1 8.5l11 5.5 9-4.5V16h2V8.5zM5.5 12.6v4.2c0 1.6 2.9 3.2 6.5 3.2s6.5-1.6 6.5-3.2v-4.2L12 15.8z"],
+  ];
+  function reactionSvg(i, fill) {
+    const r = REACTIONS[i];
+    return r ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="${fill}" d="${r[1]}"/></svg>` : "";
+  }
+
+  G.GW = { clockOffset: 0, wifiQrText, el, onColor, setAccent, timeAgo, richText, qrSvg, SOURCE_LABEL, REACTIONS, reactionSvg };
 })(window);
