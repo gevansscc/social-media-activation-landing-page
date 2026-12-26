@@ -113,6 +113,27 @@ class CaptureApi(unittest.TestCase):
         self.assertEqual(self.call("/api/capture/status", key=key)[0], 403)
         self.assertEqual(self.call("/api/capture/status", key=new)[0], 200)
 
+    def test_screens(self):
+        """The wall's data reaches the projector (when reveals are on) and ?notes=1 screens, and no other."""
+        key = self.call("/api/admin/notes")[1]["key"]
+        self.call("/api/admin/notes/settings", {"rows": 6, "cols": 6, "reveal": "projector", "hold": 5, "every": 2})
+        self.call("/api/capture", {"image": self.img, "name": "Wall"}, key=key)
+        wall = lambda q: self.call("/api/wall" + q)[1]
+        self.assertNotIn("notes", wall(""))
+        self.assertNotIn("notes", wall("?posters=1"))
+        n = wall("?reel=projector&lane=1")["notes"]
+        self.assertEqual((n["rows"], n["cols"], n["hold"], n["every"]), (6, 6, 5, 2))
+        self.assertTrue(n["items"] and n["items"][-1]["image"].startswith("/media/note-"))
+        self.assertIn("notes", wall("?notes=1"))
+        self.call("/api/admin/notes/settings", {"reveal": "off"})
+        self.assertNotIn("notes", wall("?reel=projector"))
+        self.assertIn("notes", wall("?notes=1"))                      # a wall screen of its own still shows it
+        self.assertEqual(self.call("/api/admin/notes/settings", {"reveal": "everywhere"})[0], 400)
+        self.call("/api/admin/notes/settings", {"rows": 12, "cols": 20, "reveal": "projector"})
+        nid = n["items"][-1]["id"]
+        self.assertEqual(app.reaction_item_info("note:" + nid)["label"], "Wall")
+        self.assertEqual(app.reaction_item_ref("note:" + nid)[0], "Post-it wall")
+
     def test_page(self):
         with urllib.request.urlopen(self.base + "/capture/") as r:
             self.assertIn(b"capture.js", r.read())

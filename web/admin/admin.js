@@ -1070,7 +1070,10 @@
   function renderNotes(d) {
     notesData = d;
     const f = $("notesForm").elements, ns = d.settings;
-    if (!$("notesForm").contains(document.activeElement)) { f.rows.value = ns.rows; f.cols.value = ns.cols; f.order.value = ns.order; }
+    if (!$("notesForm").contains(document.activeElement)) {
+      f.rows.value = ns.rows; f.cols.value = ns.cols; f.order.value = ns.order;
+      f.reveal.value = ns.reveal; f.hold.value = ns.hold; f.every.value = ns.every;
+    }
     $("notesUsed").textContent = `${d.count} of ${d.spots} spots used` + (d.next ? ` · next: ${d.next}` : " · the wall is full");
     // the link (only drawn while it's shown)
     if (!$("notesLinkBody").hidden) {
@@ -1101,6 +1104,12 @@
       txt.append(el("b", null, n.spot), el("span", null, n.name || "no name"),
         el("small", "hint", `${GW.timeAgo(new Date(n.ts * 1000).toISOString())} · ${n.device || ""}` +
           (n.archive_ok ? " · keep in the archive" : "") + (n.removed ? " · taken off" : "")));
+      if (n.reactions) {
+        const rx = el("div", "p-react"); rx.hidden = false;
+        n.reactions.forEach((c, k) => { if (!c) return; const s = el("span"); s.title = GW.REACTIONS[k][0];
+          s.innerHTML = GW.reactionSvg(k, "var(--accent)"); s.append(String(c)); rx.append(s); });
+        txt.append(rx);
+      }
       const b = el("button", "ghost" + (n.removed ? "" : " danger"), n.removed ? "Put back" : "Take off");
       b.type = "button"; b.onclick = () => noteRemove(n, !n.removed);
       li.append(img, txt, b); list.append(li);
@@ -1163,7 +1172,8 @@
     e.preventDefault();
     const f = e.target.elements;
     try {
-      renderNotes(await api("/api/admin/notes/settings", { rows: +f.rows.value, cols: +f.cols.value, order: f.order.value }));
+      renderNotes(await api("/api/admin/notes/settings", { rows: +f.rows.value, cols: +f.cols.value, order: f.order.value,
+        reveal: f.reveal.value, hold: +f.hold.value, every: +f.every.value }));
       toast("Saved");
     } catch (err) { toast(err.message, null, true); }
   };

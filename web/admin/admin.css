@@ -285,6 +285,8 @@ button.danger { background: var(--no); border-color: var(--no); color: #fff; fon
 .notes-grid-form input, .notes-grid-form select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; }
 .notes-grid-form input { width: 90px; }
+.notes-grid-form .inline-num { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+.notes-grid-form .inline-num input { width: 70px; }
 .notes-grid-form .hint { margin: 0 0 10px; }
 .notes-map { display: grid; gap: 2px; margin: 14px 0 6px; padding: 8px; background: var(--bg); border-radius: 8px; }
 .nm-cell { aspect-ratio: 1; background: rgba(255, 255, 255, .05); border-radius: 2px; overflow: hidden; }

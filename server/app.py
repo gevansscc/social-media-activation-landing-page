@@ -88,7 +88,9 @@ DEFAULT_SETTINGS = {
     "reactions_on": False,      # guests tap reactions on the upload page; they float up on the screens below
     "reactions_screens": "projector",   # projector (?reel=projector), posters (?posters=...) or all (every wall screen)
     # The post-it wall: drawings captured at the station (web/capture/), each given a spot on the real wall's grid
-    "notes": {"rows": 12, "cols": 20, "order": "center"},   # order: center (outward from the middle) or rows
+    # order: center (outward from the middle) or rows. reveal: each new drawing on the projector (projector) or not (off);
+    # hold: seconds the whole wall stays after a reveal; every: also show the whole wall every N minutes (0: only on reveals)
+    "notes": {"rows": 12, "cols": 20, "order": "center", "reveal": "projector", "hold": 8, "every": 0},
     "afterglow_social": True,   # include approved hashtag posts from the social networks (credited, linked)
     "afterglow_noindex": True,  # ask search engines not to list the afterglow
     "afterglow_posters": True,  # include the poster reel (the students' motion posters, credited)
@@ -501,6 +503,15 @@ def reaction_item_info(item):
     """What a screen showed, in words, with a picture: {label, sub, thumb}."""
     if item == "moment":
         return {"label": "A Moment", "sub": "on every screen", "thumb": None}
+    if item == "notes":
+        return {"label": "The post-it wall", "sub": "the whole wall", "thumb": None}
+    if item.startswith("note:"):
+        with DB_LOCK:
+            r = DB.execute("SELECT * FROM notes WHERE id=?", (item[5:],)).fetchone()
+        if not r:
+            return {"label": "A drawing (since deleted)", "sub": "", "thumb": None}
+        return {"label": r["name"] or "A drawing", "sub": "Post-it wall · spot " + spot_label(r["row"], r["col"]),
+                "thumb": "/media/" + r["thumb"] if r["thumb"] else None}
     if item.startswith("poster:"):
         pid = item[7:]
         if pid.startswith("v:"):
@@ -540,7 +551,18 @@ def notes_settings(s=None):
     n = (s or get_settings()).get("notes") or {}
     rows = max(1, min(NOTES_MAX_GRID, int(n.get("rows") or 12)))
     cols = max(1, min(NOTES_MAX_GRID, int(n.get("cols") or 20)))
-    return {"rows": rows, "cols": cols, "order": n.get("order") if n.get("order") in ("center", "rows") else "center"}
+    return {"rows": rows, "cols": cols, "order": n.get("order") if n.get("order") in ("center", "rows") else "center",
+            "reveal": n.get("reveal") if n.get("reveal") in ("projector", "off") else "projector",
+            "hold": max(3, min(60, int(n.get("hold") or 8))), "every": max(0, min(60, int(n.get("every") or 0)))}
+
+
+def notes_for_wall(s):
+    """The digital wall for the screens: the grid, and every note on it (thumbnails; the full drawing for reveals)."""
+    ns = notes_settings(s)
+    with DB_LOCK:
+        rows = DB.execute("SELECT * FROM notes WHERE removed=0 ORDER BY ts").fetchall()
+    return {"rows": ns["rows"], "cols": ns["cols"], "hold": ns["hold"], "every": ns["every"],
+            "items": [note_public(r) for r in rows]}
 
 
 def spot_label(row, col):
@@ -560,16 +582,16 @@ def spot_order(rows, cols, order):
     spots = [(r, c) for r in range(rows) for c in range(cols)]
     if order == "rows":
         return spots
-    # Outward from the middle in rings, so the wall looks composed at every stage of the night. Columns count a little
-    # less than rows (walls are wider than tall), and at the same distance opposite spots come in pairs (left, right),
-    # so it grows evenly instead of spiralling to one side.
+    # Outward from the middle in rings the shape of the wall itself, so it looks composed at every stage of the night
+    # and reaches the sides and the top at the same time. At the same distance, opposite spots come in pairs
+    # (left, right), so it grows evenly instead of spiralling to one side.
     import math
     cr, cc = (rows - 1) / 2, (cols - 1) / 2
 
     def key(p):
         dr, dc = p[0] - cr, p[1] - cc
         ang = math.atan2(dr, dc)
-        return (round(math.hypot(dr, dc * 0.92), 3), round(ang % math.pi, 3), ang)
+        return (round(math.hypot(dr / rows, dc / cols), 4), round(ang % math.pi, 3), ang)
     return sorted(spots, key=key)
 
 
@@ -672,9 +694,11 @@ def notes_admin():
     with DB_LOCK:
         rows = DB.execute("SELECT * FROM notes ORDER BY ts DESC").fetchall()
     out = []
+    counts = reaction_counts("note:")
     for r in rows:
         p = note_public(r)
-        p.update(removed=bool(r["removed"]), archive_ok=bool(r["archive_ok"]), device=r["device"])
+        p.update(removed=bool(r["removed"]), archive_ok=bool(r["archive_ok"]), device=r["device"],
+                 reactions=counts.get("note:" + r["id"]))
         out.append(p)
     return dict(notes_status(), notes=out, settings=notes_settings(), key=capture_key())
 
@@ -702,6 +726,10 @@ def reaction_item_ref(item):
         return (REELS.get(r["reel"], REELS["posters"])["title"], ids.index(r["id"]) + 1, r["original_name"] or "")
     if item.startswith("poster:v:"):
         return ("Tagged video", "", "")
+    if item.startswith("note:") or item == "notes":
+        with DB_LOCK:
+            r = DB.execute("SELECT row, col FROM notes WHERE id=?", (item[5:],)).fetchone() if item != "notes" else None
+        return ("Post-it wall", spot_label(r["row"], r["col"]) if r else "", "")
     if item == "moment":
         return ("Moment", "", "")
     return ("Wall post", "", "") if item else ("", "", "")
@@ -2639,6 +2667,16 @@ class Handler(BaseHTTPRequestHandler):
             if body["order"] not in ("center", "rows"):
                 raise ApiError(400, "Fill order: from the middle, or row by row")
             n["order"] = body["order"]
+        if "reveal" in body:
+            if body["reveal"] not in ("projector", "off"):
+                raise ApiError(400, "New drawings: on the projector, or not")
+            n["reveal"] = body["reveal"]
+        for k, lo, hi in (("hold", 3, 60), ("every", 0, 60)):
+            if k in body:
+                try:
+                    n[k] = max(lo, min(hi, int(body[k])))
+                except (TypeError, ValueError):
+                    raise ApiError(400, "Seconds and minutes must be numbers") from None
         with DB_LOCK:
             out = DB.execute("SELECT row, col FROM notes WHERE removed=0 AND (row>=? OR col>=?)",
                              (n["rows"], n["cols"])).fetchall()
@@ -2717,6 +2755,9 @@ class Handler(BaseHTTPRequestHandler):
         rk = (qs.get("reel") or [""])[0] or ("posters" if (qs.get("posters") or [""])[0] in ("1", "2", "3", "4") else "")
         if rk in REELS:          # a reel's screen: ?posters=1 or 2 (the BrightSigns) or ?reel=projector on the wall's address
             out["reel"] = reel_for_wall(s, rk, lane)
+        # the post-it wall: on the projector (each new drawing revealed), and on a screen of its own (?notes=1)
+        if not s["paused"] and ((qs.get("notes") or [""])[0] == "1" or (rk == "projector" and notes_settings(s)["reveal"] == "projector")):
+            out["notes"] = notes_for_wall(s)
         self.record_screen(posts, takeover)
         return self.send_json(out, etag=True)
 
@@ -2727,6 +2768,9 @@ class Handler(BaseHTTPRequestHandler):
         name = (h.get("X-Screen-Name") or "").strip()[:40] or ip
         showing_id = (h.get("X-Screen-Showing") or "")[:200]
         showing = next((p for p in posts if p["id"] == showing_id), None)
+        if showing_id == "notes" or showing_id.startswith("note:"):
+            showing = {"author_handle": "", "author_name": "the post-it wall" + (
+                " (a new drawing)" if showing_id.startswith("note:") else "")}
         if showing_id == "moment" and takeover:
             showing = {"author_handle": "", "author_name": "the moment on every screen"}
         if showing_id.startswith("poster:"):

@@ -129,11 +129,21 @@
       <option value="center">from the middle outward</option>
       <option value="rows">row by row (A-1, A-2…)</option>
     </select></label>
+    <label>New drawings <select name="reveal">
+      <option value="projector">revealed on the projector</option>
+      <option value="off">not on the projector</option>
+    </select></label>
+    <label>Then the whole wall for <span class="inline-num"><input type="number" name="hold" min="3" max="60" required> s</span></label>
+    <label>Also show the wall every <span class="inline-num"><input type="number" name="every" min="0" max="60" required> min</span></label>
     <button type="submit" class="ghost">Save</button>
     <p class="hint" id="notesUsed"></p>
   </form>
   <p class="hint">Rows are letters, top to bottom; columns are numbers, left to right. Changing the size or order
     only affects notes captured after that: the ones on the wall keep their spots.</p>
+  <p class="hint">On the projector (<code>?reel=projector</code>) each new drawing appears large and alone for a few seconds,
+    then flies into its spot on the whole wall, and the projector goes back to what it was showing (its sound waits).
+    Moments come first. <b>Also show the wall every</b> brings the whole wall up now and then (0: only with a new drawing).
+    A screen of its own shows the wall all the time: <code id="notesScreenUrl">/display/?notes=1</code></p>
 
   <div class="notes-map" id="notesMap" aria-label="The wall"></div>
   <h3 class="notes-h">Captured</h3>

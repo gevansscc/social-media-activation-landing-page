@@ -526,7 +526,7 @@ Guests tap a reaction on the upload page (a heart, fire or thumbs up) and it flo
 
 ### Post-it wall: drawings captured into a digital twin of a real wall
 
-Guests draw on a sticky note with a marker or pen. A student lays it in the **jig** under the overhead camera and captures it. GradWall squares the note up and gives it the next free **spot** on the wall's grid, like **C-14**. The student writes that on the back of the note and the guest sticks it in that spot, so the digital wall matches the real one, note for note. There's no queue to approve: students do the capturing. (The projector reveal and the afterglow wall come next; for now the drawings collect in the admin page.)
+Guests draw on a sticky note with a marker or pen. A student lays it in the **jig** under the overhead camera and captures it. GradWall squares the note up and gives it the next free **spot** on the wall's grid, like **C-14**. The student writes that on the back of the note and the guest sticks it in that spot, so the digital wall matches the real one, note for note. There's no queue to approve: students do the capturing. (The afterglow's 3D wall comes next.)
 
 **The capture link.** Open **Post-it wall** at the top of the admin page and click **Show the link**: a QR code and the link (`…/capture/?k=…`). Anyone with it can capture, so it lives only in the admin page. Scan it with a student's phone, or open it on the station computer. If it gets out, **New link** stops every copy of the old one at once; open the new one on each device again. The capture page works only on the staff network: the upload Wi-Fi's sealed site doesn't have it.
 
@@ -557,6 +557,14 @@ Until then the station computer can use photos too.
 - Give out black fine-tip markers: they read best on screen.
 
 Each drawing is stored as a 1200 × 1200 JPEG with a thumbnail, without any hidden details.
+
+**On the screens.**
+
+- **The projector** (`?reel=projector`) reveals each new drawing within about 5 seconds of its capture: it appears large and alone, with the guest's name and its spot, then flies into that spot on the whole digital wall. The wall stays up for **Then the whole wall for** seconds (8 by default), then the projector goes back to what it was showing. A reel's sound waits meanwhile, and a Moment always comes first. Several captures at once are shown together: the newest alone, the others appear on the wall with a ring. Set **New drawings** to **not on the projector** to stop the reveals.
+- **Also show the wall every** N minutes brings the whole wall up on the projector now and then, even without a new drawing (0, the default: only with one).
+- **A screen of its own:** `http://gradshow.internal/display/?notes=1` shows the wall all the time, with the same reveals. It mirrors the real wall, with its letters down the side and numbers along the top.
+- **Live reactions** sent while a drawing is up are credited to that drawing: each one shows its count in the Post-it wall dialog and in the CSV ("Post-it wall", with its spot).
+- **Wall is hidden** hides the post-it wall too.
 
 ### Voice messages
 

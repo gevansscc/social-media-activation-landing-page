@@ -38,6 +38,7 @@
   const REEL = ["posters", "projector"].includes(params.get("reel")) ? params.get("reel") :
     /^[1-4]$/.test(params.get("posters") || "") ? "posters" : "";
   const POSTERS = !!REEL;
+  const NOTES_ONLY = params.get("notes") === "1";   // ?notes=1: a screen showing the post-it wall, all the time
   const fmtTime = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "";
   const shareWhat = () => {
     const k = ["photo"];
@@ -64,6 +65,9 @@
   let lastCfgKey = "", tickerKey = "", pendingTicker = null;
   let moment = null, momentKey = "", momentStart = 0, momentEnd = 0;   // a takeover shown on every screen at once
   const serverNow = () => Date.now() + (GW.clockOffset || 0);
+  // the post-it wall (web/display/notes.js): reveals new drawings on the projector, or fills a ?notes=1 screen
+  const notesWall = GWNotes({ stage, standalone: NOTES_ONLY, blocked: () => !!moment || !!(cfg && cfg.paused) });
+  if (NOTES_ONLY) stage.classList.add("notes-only");
 
   // ------------------------------------------------------------ layout
   function isPortrait() {
@@ -348,7 +352,7 @@
   }
 
   async function advance() {
-    if (busy || moment || reelUp) return;
+    if (busy || moment || reelUp || NOTES_ONLY) return;
     busy = true;
     clearTimeout(timer);
     try {
@@ -792,7 +796,9 @@
     setTimeout(() => { if (reelUp && turn === creditTurn) box.classList.add("on"); }, 700);
   }
 
-  function showingNow() { return moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || ""; }
+  function showingNow() {
+    return moment ? "moment" : notesWall.showing() || (reelUp && reelShowing ? "poster:" + reelShowing : current || "");
+  }
 
   // ------------------------------------------------------------ live reactions (guests tap them on the upload page)
   const reactBox = $("reacts");
@@ -869,6 +875,7 @@
     renderThumbs();
 
     scheduleMoment(cfg.paused ? null : data.takeover || null);
+    notesWall.update(cfg.paused ? null : data.notes || null, cfg, fromCache);
     if (POSTERS) setReel(cfg.paused ? null : data.reel || null);
 
     const currentGone = current && !ids.has(current);         // un-approved: take it down now
@@ -883,14 +890,15 @@
       const sent = Date.now();
       const headers = {
         "X-Screen-Name": screenName,
-        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (REEL_SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : SOUND ? ", sound on" : ", reel sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" + (reelData && reelData.lanes > 1 ? " screen " + reelData.lane : "") : "projector reel") : ""),
+        "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (REEL_SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : SOUND ? ", sound on" : ", reel sound on" : "") + (NOTES_ONLY ? ", post-it wall" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" + (reelData && reelData.lanes > 1 ? " screen " + reelData.lane : "") : "projector reel") : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
         "X-Screen-Showing": showingNow(),
       };
       if (lastTag && lastData) headers["If-None-Match"] = lastTag;
       // We revalidate ourselves rather than through the browser cache: on a 304, Chromium 87
       // (BrightSign) hands back the cached response with its OLD X-Server-Time, and moments start late.
-      const r = await fetch(REEL ? "/api/wall?reel=" + REEL + "&lane=" + LANE : "/api/wall", { cache: "no-store", headers });
+      const q = [REEL ? "reel=" + REEL + "&lane=" + LANE : "", NOTES_ONLY ? "notes=1" : ""].filter(Boolean).join("&");
+      const r = await fetch("/api/wall" + (q ? "?" + q : ""), { cache: "no-store", headers });
       if (r.status !== 304 && !r.ok) throw new Error(r.status);
       // Display Pis have no battery clock; trust the server's time for "5 min ago".
       // X-Server-Time is in milliseconds, so moments start together on every screen (to within the network delay).
