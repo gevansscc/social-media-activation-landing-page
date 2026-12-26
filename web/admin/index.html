@@ -379,6 +379,14 @@
           <option value="all">every wall screen</option>
         </select></label>
       <p class="hint" id="reactCount"></p>
+      <p class="hint">Each tap is noted with what was on the reaction screens a second before (people react a moment late):
+        a poster or slide, a post, a tagged video or a Moment.</p>
+      <div class="react-actions">
+        <button type="button" class="ghost" id="reactShow">See what got reactions</button>
+        <a class="btnlike ghost" href="/api/admin/reactions.csv" download>Download every tap (CSV)</a>
+        <button type="button" class="ghost danger" id="reactClear">Clear</button>
+      </div>
+      <ol class="react-top" id="reactTop" hidden></ol>
     </section>
 
     <section>

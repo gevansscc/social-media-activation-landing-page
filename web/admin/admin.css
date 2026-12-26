@@ -163,7 +163,7 @@ dialog::backdrop { background: rgba(0,0,0,.8); }
 .drawer section { padding: 20px 24px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
 .drawer h3 { margin: 0; font: 500 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .drawer label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; }
-.drawer input:not([type=checkbox]):not([type=color]), .drawer textarea {
+.drawer input:not([type=checkbox]):not([type=color]), .drawer textarea, .drawer select {
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font-weight: 400; width: 100%;
 }
 .drawer input:invalid { border-color: var(--no); }
@@ -327,4 +327,16 @@ td.blocked { color: var(--warn); font-weight: 700; }
 .kept { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
 .kept .linkish { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 .drawer textarea[name="sources.students.usernames"] { font: 14px/1.5 var(--mono); }
+.react-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.react-top { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.react-top li { display: grid; grid-template-columns: 26px 52px 1fr auto; gap: 12px; align-items: center; padding: 8px 10px;
+  border: 1px solid #2a2927; border-radius: 10px; background: #151514; }
+.react-top .rk { font: 600 14px/1 var(--mono); color: #8d8a84; text-align: right; }
+.react-top .th { width: 52px; height: 52px; border-radius: 6px; background: #262523 center / cover no-repeat; }
+.react-top .lb b { display: block; }
+.react-top .lb small { color: #8d8a84; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.react-top .ct { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; font: 600 14px/1 var(--mono); }
+.react-top .ct span { display: inline-flex; align-items: center; gap: 4px; }
+.react-top .ct svg { width: 16px; height: 16px; }
+.react-top .empty { display: block; color: #8d8a84; }
 .media-err { background: #14202b; border-color: #2c4d6b; color: #9fd0ff; }

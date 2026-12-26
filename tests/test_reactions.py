@@ -41,5 +41,39 @@ class Reactions(unittest.TestCase):
         self.assertEqual((s["reactions_on"], s["reactions_screens"]), (False, "projector"))   # off until switched on
 
 
+class Credited(unittest.TestCase):
+    def test_what_was_on_screen(self):
+        if app.DB is None:
+            app.db_init()
+        app.REACT_HITS.clear(); app.SCREEN_SHOWING.clear()
+        app.DB.execute("DELETE FROM reactions")
+        app.DB.execute("INSERT INTO posters (id, position, original_name, status, created_at, reel, kind, file, still, designer, title) "
+                       "VALUES ('sl1',0,'a','ready','x','projector','image','sl1.jpg',NULL,'Ana Ruiz','Typeface')")
+        app.DB.execute("INSERT INTO posts (id, source, source_id, author_name, text, media_type, media_local, status) "
+                       "VALUES ('upload:g1','upload','g1','Mo','Opening night!','image','g1.jpg','approved')")
+        app.DB.commit()
+        t = 5000.0
+        app.note_showing("Projector", "poster:sl1", t)
+        app.note_showing("BrightSign 1", "upload:g1", t)
+        app.note_showing("Projector", "poster:sl1", t + 9)
+        app.note_showing("Projector", "upload:g1", t + 10)          # the slide changes at t+10
+        app.note_showing("BrightSign 1", "upload:g1", t + 10)
+        app.add_reaction("phone1", 0, t + 10.5)                       # half a second after the change: still the slide
+        app.add_reaction("phone2", 1, t + 12)                         # well after: the post
+        rows = app.DB.execute("SELECT screen, item, kind FROM reactions ORDER BY ts, screen").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("BrightSign 1", "upload:g1", 0), ("Projector", "poster:sl1", 0),
+                                                    ("BrightSign 1", "upload:g1", 1), ("Projector", "upload:g1", 1)])
+        rep = app.reactions_report()
+        self.assertEqual(rep["total"], 2)                             # two taps (each credited on both screens)
+        top = {x["item"]: x for x in rep["items"]}
+        self.assertEqual(top["upload:g1"]["count"], 3)
+        self.assertEqual((top["poster:sl1"]["label"], top["poster:sl1"]["by_kind"][0]), ("Ana Ruiz", 1))
+        self.assertEqual(top["upload:g1"]["label"], "Mo")
+        self.assertEqual(top["upload:g1"]["thumb"], "/media/g1.jpg")
+        self.assertEqual(app.reaction_item_info("poster:v:upload:g1")["label"], "Mo")   # a tagged video: its post
+        app.SCREEN_SHOWING.clear()
+        app.add_reaction("phone3", 2, t + 40)                         # no reaction screen on: counted, credited to nothing
+        self.assertEqual(app.reactions_report()["total"], 3)
+
 if __name__ == "__main__":
     unittest.main()

@@ -792,6 +792,8 @@
     setTimeout(() => { if (reelUp && turn === creditTurn) box.classList.add("on"); }, 700);
   }
 
+  function showingNow() { return moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || ""; }
+
   // ------------------------------------------------------------ live reactions (guests tap them on the upload page)
   const reactBox = $("reacts");
   let reactSeq = null, reactTimer = 0, reactOn = false;
@@ -809,7 +811,10 @@
   async function pollReacts() {
     if (!reactOn) return;
     try {
-      const r = await fetch("/api/reactions" + (reactSeq == null ? "" : "?since=" + reactSeq), { cache: "no-store" });
+      // say what's on this screen, so each tap can be credited to it
+      const q = "?screen=" + encodeURIComponent(screenName) + "&showing=" + encodeURIComponent(showingNow()) +
+        (reactSeq == null ? "" : "&since=" + reactSeq);
+      const r = await fetch("/api/reactions" + q, { cache: "no-store" });
       const d = await r.json();
       reactSeq = d.seq;
       d.items.forEach((k, n) => setTimeout(() => floatReaction(k), n * 1400 / Math.max(1, d.items.length) + Math.random() * 200));
@@ -880,7 +885,7 @@
         "X-Screen-Name": screenName,
         "X-Screen-Layout": (isPortrait() ? "portrait" : "landscape") + (REEL_SOUND ? soundBlocked ? ", SOUND BLOCKED by this browser" : SOUND ? ", sound on" : ", reel sound on" : "") + (REEL ? ", " + (REEL === "posters" ? "posters" + (reelData && reelData.lanes > 1 ? " screen " + reelData.lane : "") : "projector reel") : ""),
         "X-Screen-Size": `${screen.width}x${screen.height}`,
-        "X-Screen-Showing": moment ? "moment" : reelUp && reelShowing ? "poster:" + reelShowing : current || "",
+        "X-Screen-Showing": showingNow(),
       };
       if (lastTag && lastData) headers["If-None-Match"] = lastTag;
       // We revalidate ourselves rather than through the browser cache: on a 304, Chromium 87

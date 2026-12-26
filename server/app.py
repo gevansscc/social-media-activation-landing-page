@@ -428,10 +428,43 @@ def convert_audio(src, key, max_seconds, accent="#ff5a1f"):
 # Guests tap one of a few fixed reactions on the upload page (no text, so nothing to moderate); the screens chosen in
 # Settings poll for them and float them up. Kept in memory only: the last minute, and tonight's count.
 REACTION_COUNT = 6                     # heart, flame, star, bolt, sparkle, grad cap (drawn in web/assets/common.js)
+GW_REACTION_NAMES = [("Love",), ("Fire",), ("Star",), ("Wow",), ("Sparkle",), ("Congrats",)]
 REACT_LOG = []                         # [(seq, time, kind)]
 REACT_STATE = {"seq": 0, "total": 0, "by_kind": [0] * REACTION_COUNT}
 REACT_HITS = {}                        # ip -> recent tap times
 REACT_LOCK = threading.Lock()
+REACT_LOOKBACK = 1.0                   # a tap is credited to what was on screen this long before it (people react late)
+SCREEN_SHOWING = {}                    # reaction screen -> {"seen": time, "hist": [(since, item), ...]}
+
+
+def note_showing(screen, item, now=None):
+    """A reaction screen says what it shows (every 1.5 s, with its poll)."""
+    now = time.time() if now is None else now
+    with REACT_LOCK:
+        s = SCREEN_SHOWING.setdefault(screen, {"seen": now, "hist": []})
+        s["seen"] = now
+        if not s["hist"] or s["hist"][-1][1] != item:
+            s["hist"].append((now, item))
+            del s["hist"][:-8]
+        if len(SCREEN_SHOWING) > 50:
+            for k in [k for k, v in SCREEN_SHOWING.items() if now - v["seen"] > 60]:
+                del SCREEN_SHOWING[k]
+
+
+def showing_at(t, now=None):
+    """[(screen, item)]: what each reaction screen (heard from in the last 10 s) showed at time t."""
+    now = time.time() if now is None else now
+    out = []
+    for screen, s in SCREEN_SHOWING.items():
+        if now - s["seen"] > 10 or not s["hist"]:
+            continue
+        item = s["hist"][0][1]
+        for since, it in s["hist"]:
+            if since <= t:
+                item = it
+        if item:
+            out.append((screen, item))
+    return out
 
 
 def add_reaction(ip, kind, now=None):
@@ -453,7 +486,54 @@ def add_reaction(ip, kind, now=None):
         REACT_LOG.append((REACT_STATE["seq"], now, kind))
         while REACT_LOG and now - REACT_LOG[0][1] > 60:
             REACT_LOG.pop(0)
+        on = showing_at(now - REACT_LOOKBACK, now)
+    if DB is not None:
+        with DB_LOCK:
+            DB.executemany("INSERT INTO reactions (ts, kind, screen, item) VALUES (?,?,?,?)",
+                           [(now, kind, scr, it) for scr, it in on] or [(now, kind, "", "")])
+            DB.commit()
     return None
+
+
+def reaction_item_info(item):
+    """What a screen showed, in words, with a picture: {label, sub, thumb}."""
+    if item == "moment":
+        return {"label": "A Moment", "sub": "on every screen", "thumb": None}
+    if item.startswith("poster:"):
+        pid = item[7:]
+        if pid.startswith("v:"):
+            info = reaction_item_info(pid[2:])
+            return dict(info, sub="Tagged video on the poster screens · " + info["sub"])
+        with DB_LOCK:
+            r = DB.execute("SELECT * FROM posters WHERE id=?", (pid,)).fetchone()
+        if not r:
+            return {"label": "A poster or slide (since deleted)", "sub": "", "thumb": None}
+        c = REELS.get(r["reel"] or "posters", REELS["posters"])
+        return {"label": r["designer"] or r["title"] or r["original_name"] or "A " + c["item"],
+                "sub": " · ".join(x for x in (r["title"] if r["designer"] else "", c["title"]) if x),
+                "thumb": "/media/" + r["still"] if r["still"] else ("/media/" + r["file"] if r["kind"] == "image" and r["file"] else None)}
+    with DB_LOCK:
+        r = DB.execute("SELECT * FROM posts WHERE id=?", (item,)).fetchone()
+    if not r:
+        return {"label": "A post (since deleted)", "sub": "", "thumb": None}
+    p = public_post(r)
+    who = p["author_name"] or ("@" + p["author_handle"].lstrip("@") if p["author_handle"] else "A guest")
+    text = " ".join(p["text"].split())
+    thumb = p["poster"] if p["media_type"] in ("video", "audio") else p["media"] if p["media_type"] == "image" else None
+    return {"label": who, "sub": (text[:70] + ("…" if len(text) > 70 else "")) or p["media_type"], "thumb": thumb}
+
+
+def reactions_report(limit=15):
+    with DB_LOCK:
+        total = DB.execute("SELECT COUNT(DISTINCT ts) FROM reactions").fetchone()[0]
+        rows = DB.execute("SELECT item, kind, COUNT(*) n FROM reactions WHERE item != '' GROUP BY item, kind").fetchall()
+    items = {}
+    for r in rows:
+        x = items.setdefault(r["item"], [0] * REACTION_COUNT)
+        if 0 <= r["kind"] < REACTION_COUNT:
+            x[r["kind"]] += r["n"]
+    top = sorted(items.items(), key=lambda kv: -sum(kv[1]))[:limit]
+    return {"total": total, "items": [dict(reaction_item_info(it), item=it, by_kind=k, count=sum(k)) for it, k in top]}
 
 
 def reactions_since(since, now=None):
@@ -596,6 +676,10 @@ def db_init():
 
             CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT);
             CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS reactions (        -- each tap, and what a reaction screen showed then
+                ts REAL, kind INTEGER, screen TEXT, item TEXT
+            );
+            CREATE INDEX IF NOT EXISTS reactions_item ON reactions(item);
             CREATE TABLE IF NOT EXISTS blocked_authors (
                 source TEXT, handle TEXT, created_at TEXT, PRIMARY KEY (source, handle)
             );
@@ -2091,6 +2175,8 @@ class Handler(BaseHTTPRequestHandler):
                 since = int((qs.get("since") or [""])[0])
             except ValueError:
                 since = None
+            screen = (qs.get("screen") or [""])[0][:40] or self.client_ip()
+            note_showing(screen, (qs.get("showing") or [""])[0][:200])
             return self.send_json(reactions_since(since))
         if key == ("GET", "/api/branding/logo.png"):
             # The show's logo, for the wall (it's public anyway: on every screen). Versioned by ?v=, so cached.
@@ -2103,6 +2189,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_posts(qs)
         if key == ("GET", "/api/admin/screens"):
             return self.send_json({"screens": screens_payload()})
+        if key == ("GET", "/api/admin/reactions"):
+            return self.send_json(reactions_report())
+        if key == ("POST", "/api/admin/reactions/clear"):
+            with DB_LOCK:
+                DB.execute("DELETE FROM reactions")
+                DB.commit()
+            REACT_STATE.update(total=0, by_kind=[0] * REACTION_COUNT)
+            return self.send_json(reactions_report())
+        if key == ("GET", "/api/admin/reactions.csv"):
+            return self.send_reactions_csv()
         if key == ("POST", "/api/admin/screens/forget"):
             SCREENS.clear()
             return self.send_json({"screens": []})
@@ -2796,6 +2892,33 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "Not found. This server was started without --static, so it serves only the API: "
                                 "for a laptop demo, stop it and start it with: python3 server/app.py --static")
         raise ApiError(404, "Not found")
+
+    def send_reactions_csv(self):
+        """Every tap, with what each reaction screen showed then (for a spreadsheet)."""
+        import csv
+        import io
+        names = [r[0] for r in GW_REACTION_NAMES]
+        with DB_LOCK:
+            rows = DB.execute("SELECT ts, kind, screen, item FROM reactions ORDER BY ts").fetchall()
+        info = {}
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["time", "reaction", "screen", "on screen", "details", "item id"])
+        for r in rows:
+            if r["item"] and r["item"] not in info:
+                info[r["item"]] = reaction_item_info(r["item"])
+            i = info.get(r["item"]) or {"label": "", "sub": ""}
+            w.writerow([datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
+                        names[r["kind"]] if 0 <= r["kind"] < len(names) else r["kind"], r["screen"],
+                        i["label"], i["sub"], r["item"]])
+        body = ("\ufeff" + buf.getvalue()).encode("utf-8")      # the mark makes Excel read the accents right
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", 'attachment; filename="gradwall-reactions.csv"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def send_file(self, base, rel):
         if rel.endswith("/") or rel == "":

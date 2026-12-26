@@ -500,6 +500,29 @@
   $("screensBtn").onclick = () => $("screens").showModal();
   $("forgetScreens").onclick = async () => { await api("/api/admin/screens/forget", {}); renderScreens([]); };
 
+  // ------------------------------------------------------------ live reactions: what got them
+  function renderReactTop(d) {
+    const list = $("reactTop");
+    list.textContent = ""; list.hidden = false;
+    if (!d.items.length) { list.append(el("li", "empty", "No reactions noted yet. They're credited while a reaction screen is on.")); return; }
+    d.items.forEach((x, n) => {
+      const li = el("li");
+      const th = el("div", "th");
+      if (x.thumb) th.style.backgroundImage = `url("${x.thumb}")`;
+      const lb = el("div", "lb"); lb.append(el("b", null, x.label), el("small", null, x.sub || ""));
+      const ct = el("div", "ct");
+      x.by_kind.forEach((c, k) => { if (!c) return; const s = el("span"); s.title = GW.REACTIONS[k][0];
+        s.innerHTML = GW.reactionSvg(k, "var(--accent)"); s.append(String(c)); ct.append(s); });
+      li.append(el("span", "rk", String(n + 1)), th, lb, ct);
+      list.append(li);
+    });
+  }
+  $("reactShow").onclick = async () => { try { renderReactTop(await api("/api/admin/reactions")); } catch (e) { toast(e.message, true); } };
+  $("reactClear").onclick = async () => {
+    if (!confirm("Clear every reaction noted so far? (Do it after testing, before the show.)")) return;
+    try { renderReactTop(await api("/api/admin/reactions/clear", {})); toast("Reactions cleared"); } catch (e) { toast(e.message, true); }
+  };
+
   // ------------------------------------------------------------ settings
   const form = $("settingsForm");
   const getPath = (obj, path) => path.split(".").reduce((o, k) => o && o[k], obj);
